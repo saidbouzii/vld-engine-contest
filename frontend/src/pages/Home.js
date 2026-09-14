@@ -70,6 +70,14 @@ export default function Home() {
 
   const factors = useMemo(() => (featured?.day?.items || []).filter((i) => i.max > 0).sort((a, b) => (b.pts / b.max) - (a.pts / a.max)).slice(0, 2), [featured]);
 
+  // Sous-scores V2 réels pour les 3 piliers (Air / Nuages / Réfraction)
+  const v2 = featured?.day?._v2 || null;
+  const pillars = useMemo(() => ([
+    { icon: <Sun size={14} />, label: "Air", value: v2?.atmosphere },
+    { icon: <Eye size={14} />, label: "Nuages", value: v2?.cloud },
+    { icon: <Mountain size={14} />, label: "Réfract.", value: v2?.refraction },
+  ]), [v2]);
+
   const clarity = raw.vis != null ? (raw.vis >= 40 ? "EXCELLENT" : raw.vis >= 20 ? "BONNE" : raw.vis >= 10 ? "MOYENNE" : "FAIBLE") : "—";
   const sky = raw.cloud_low != null ? (raw.cloud_low < 15 ? "Dégagé" : raw.cloud_low < 45 ? "Voilé" : "Couvert") : "—";
 
@@ -135,9 +143,15 @@ export default function Home() {
                     <div className="font-head text-3xl font-bold leading-none" style={{ color: col }}>{Math.round(featured?.score ?? 0)}<span className="text-lg text-white/40">/100</span></div>
                   </div>
                   <div className="flex gap-3">
-                    <Pillar icon={<Sun size={14} />} label="Atmos." />
-                    <Pillar icon={<Eye size={14} />} label="Visib." />
-                    <Pillar icon={<Mountain size={14} />} label="Alt." />
+                    {pillars.map((p) => (
+                      <div key={p.label} className="flex flex-col items-center gap-0.5 text-white/70">
+                        <span className="text-[#00f0ff]">{p.icon}</span>
+                        <span className="text-[9px] uppercase tracking-wider text-white/50">{p.label}</span>
+                        <span className="font-head text-xs font-bold" style={{ color: p.value != null ? scoreColor(p.value) : "#52525b" }}>
+                          {p.value != null ? Math.round(p.value) : "—"}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                   <div className="rounded border border-white/10 px-2 py-0.5 text-center font-head text-xs" style={{ color: col }}>{verdict(featured?.score ?? 0)}</div>
                 </div>
@@ -153,7 +167,7 @@ export default function Home() {
                   <MetricRow icon={<Eye size={12} />} label="Clarté" value={clarity} valueColor={col} />
                 </div>
                 <div className="rounded-md border border-[#ff00e5]/20 bg-white/[0.03] p-2">
-                  <div className="label-hud mb-1 text-[#ff00e5]">Visibilité 7j</div>
+                  <div className="label-hud mb-1 text-[#ff00e5]">Score 7j /100</div>
                   <div className="h-[64px] w-full">
                     <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                       <AreaChart data={weekData} margin={{ top: 4, right: 2, left: 2, bottom: 0 }}>
@@ -178,7 +192,7 @@ export default function Home() {
 
       {/* ═══ BOTTOM ROW — 4 compact widgets ═══ */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Widget title="Communauté Ranking" icon={<Trophy size={14} />} delay="0.05s">
+        <Widget title="Classement de mes spots" icon={<Trophy size={14} />} delay="0.05s">
           {ranking.map((r, i) => (
             <div key={i} data-testid={`ranking-row-${i}`} className="flex items-center justify-between py-0.5 text-sm">
               <span className="truncate"><span className="mr-1.5 font-head" style={{ color: i === 0 ? "#ffe600" : "#00f0ff" }}>{i + 1}.</span>{r.name}</span>
@@ -236,9 +250,8 @@ export default function Home() {
   );
 }
 
-function Pillar({ icon, label }) {
-  return <div className="flex flex-col items-center gap-0.5 text-white/70"><span className="text-[#00f0ff]">{icon}</span><span className="text-[9px] uppercase tracking-wider text-white/50">{label}</span></div>;
-}
+function Pillar() { return null; }
+
 
 function MetricRow({ icon, label, value, valueColor }) {
   return (

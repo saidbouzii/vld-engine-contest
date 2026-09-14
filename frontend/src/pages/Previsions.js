@@ -148,7 +148,7 @@ export default function Previsions() {
 
         <Panel title="Visibility Forecast Gauges" color="magenta" className="anim-in md:col-span-2" style={{ animationDelay: "0.1s" }}>
           <div className="flex flex-wrap items-center justify-around gap-3">
-            <MiniGauge value={refRaw.aod_bc != null ? refRaw.aod_bc : 0} max={1} label="AOD 550nm" color="#ff00e5" />
+            <MiniGauge value={refRaw.aod_bc != null ? refRaw.aod_bc : null} max={1} label={refRaw.aod_bc != null ? "AOD 550nm" : "AOD indispo."} color="#ff00e5" />
             <MiniGauge value={transp != null ? transp : 0} max={20} label="Clarté Koschmieder" unit="" color="#00f0ff" />
             <MiniGauge value={refRaw.spread != null ? Math.max(0, refRaw.spread) : 0} max={20} label="Dew point spread" unit="°" color="#39ff14" />
             <MiniGauge value={refRaw.k_bislin != null ? refRaw.k_bislin : 0} max={0.45} label="Réfraction κ" color="#ffe600" />

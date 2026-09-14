@@ -51,3 +51,17 @@ Navbar (logo, profile, notifications, tabs), Créateur de spot, Solar VLD, etc.
 ## Next Tasks
 - Build Créateur de spot with live distance/azimuth from engine + save to /api/spots.
 - Build Solar VLD module (Leaflet + solar geometry annual scan).
+
+## V2 Engine Port (2026-06) — DONE
+- Ported full VLD_ENGINE_V2 synthesis into vldEngine.js (formulas unchanged):
+  wrapLegacyResult, computeWeightedSynthesisV2 (atmosphere .30/cloud .18/refraction .15/
+  solar .15 renormalized; resolutionEffective .22 excluded), computeAtmosphereSubscoreV2,
+  computeCloudPathV2 (VLD_CLOUD_HIGH_DIFFUSE_FACTOR), computeSolarGeometrySubscoreV2
+  (solarVeilPenalty), calcIPR (fracRefraction, K floor -0.05), computeMirageRegimeV2,
+  computeHardEliminatorsV2 (continuous caps), computeRegimeBonusV2, computeAodEffectiveV2,
+  computeSpectralTransmissionV2, buildSightline + piecewise AOD/dust.
+- v2.score.final (synthesis) = displayed score; V1 fallback only. Cache bumped vld_cache_v2_.
+- 6 fixes: (a) dist_km+azimut recomputed from coords; (b) "Classement de mes spots";
+  (c) "Score 7j /100"; (d) AOD null → "AOD indispo."; (e) test notes purged;
+  (f) pillars = real V2 subscores (Air/Nuages/Réfraction).
+- Verified via screenshots (desktop + landscape); not run through testing_agent this round.

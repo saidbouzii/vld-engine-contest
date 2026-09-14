@@ -451,10 +451,315 @@ export function scoreDay(spot, h) {
   return { score: finalScore, rawScore: rawPct, items, hasElim: hardElim, regimes };
 }
 
-// Note wrapper V2 : le moteur V2 (synthèse pondérée) n'est pas chargé côté web →
-// repli silencieux sur V1 (scoreDay), exactement comme dans l'app d'origine.
-export function getV2FinalScore(spot, h) {
-  return scoreDay(spot, h);
+/* ═══════════════════════════════════════════════════════════════════════
+ * VLD ENGINE V2 — synthèse pondérée (porté fidèlement de l'app d'origine).
+ * v2.score.final (synthèse) = score affiché ; repli V1 (scoreDay) sinon.
+ * ═══════════════════════════════════════════════════════════════════════ */
+const VLD_LEGACY_KOSCH_CALIBRATION = { value: 0.20 };
+const VLD_AOD_BLH_PROXY_PARAMS = { F_MIN: 0.15, F_MAX: 1.0, H_REF_M: 1500 };
+const VLD_ANGSTROM_ALPHA_DEFAULT = 1.3;
+const VLD_SIGHTLINE_DEFAULT_SEGMENTS = 6;
+const VLD_CLOUD_OPACITY_FACTORS = { low: 1.0, mid: 0.75, high: 0.45 };
+const VLD_CLOUD_HIGH_DIFFUSE_FACTOR = 0.35;
+const VLD_SYNTHESIS_WEIGHTS_V1 = { atmosphere: 0.30, cloud: 0.18, refraction: 0.15, resolutionEffective: 0.22, solar: 0.15 };
+
+// calcIPR — Indice de Perception Réelle (fracRefraction, plancher K=-0.05)
+export function calcIPR(spot, k, h) {
+  const distKm = spot.dist_km;
+  if (!distKm) return null;
+  const K_MIN = -0.05, K_MAX = 0.45;
+  const fracRefraction = Math.min(1, Math.max(0, (k - K_MIN) / (K_MAX - K_MIN)));
+  const sigma = (h.kosch_sigma !== undefined && h.kosch_sigma !== null) ? h.kosch_sigma : null;
+  if (sigma === null) return null;
+  const C0 = h.kosch_C0 ?? 1.0;
+  const KOSCH_EPSILON = 0.02;
+  const dVis = -Math.log(KOSCH_EPSILON / C0) / sigma;
+  const ratio = dVis / distKm;
+  const _lerp = (x, x0, x1, y0, y1) => y0 + (x - x0) * (y1 - y0) / (x1 - x0);
+  let fracContraste;
+  if (ratio >= 1.3) fracContraste = 1.0;
+  else if (ratio >= 1.0) fracContraste = _lerp(ratio, 1.0, 1.3, 0.60, 1.0);
+  else if (ratio >= 0.85) fracContraste = _lerp(ratio, 0.85, 1.0, 0.20, 0.60);
+  else fracContraste = Math.max(0, _lerp(ratio, 0.5, 0.85, 0, 0.20));
+  return { ipr: fracRefraction * fracContraste * 100, fracRefraction, fracContraste, sigmaSource: 'aod' };
+}
+
+function buildSightline(spot, options) {
+  const opts = options || {};
+  const nSeg = Math.max(2, Math.min(12, opts.segments || VLD_SIGHTLINE_DEFAULT_SEGMENTS));
+  if (!spot || !spot.obs || !spot.tgt) return { points: [], totalDistanceKm: null, segments: 0 };
+  const obs = spot.obs, tgt = spot.tgt;
+  const altObs = obs.alt ?? 0, altTgt = tgt.alt ?? (obs.alt ?? 0);
+  const geodesicDistKm = haversineKm(obs.lat, obs.lon, tgt.lat, tgt.lon);
+  const raw = [];
+  for (let i = 0; i <= nSeg; i++) {
+    const f = i / nSeg;
+    const { lat, lon } = greatCircleInterp(obs.lat, obs.lon, tgt.lat, tgt.lon, f);
+    raw.push({ f, lat, lon, distanceKm: geodesicDistKm * f });
+  }
+  const points = raw.map((p, i) => {
+    const next = raw[i + 1];
+    const altitudeGeomM = altObs + (altTgt - altObs) * p.f;
+    return { index: i, fraction: p.f, distanceKm: p.distanceKm, lat: p.lat, lon: p.lon, altitudeGeomM, segmentLengthKm: next ? (next.distanceKm - p.distanceKm) : 0 };
+  });
+  return { points, totalDistanceKm: geodesicDistKm, segments: nSeg };
+}
+
+function computeCloudPathV2(sightline, h) {
+  const LOW_TOP = 2000, MID_TOP = 6000;
+  if (!sightline || !sightline.points || sightline.points.length < 2) return { low: null, mid: null, high: null, cloudBlockPct: null };
+  const covLow = h.cloud_low ?? 100, covMid = h.cloud_mid ?? 100, covHigh = h.cloud_high ?? 100;
+  const points = sightline.points;
+  let lenLow = 0, lenMid = 0, lenHigh = 0, lenTotal = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i], b = points[i + 1];
+    const segLen = b.distanceKm - a.distanceKm;
+    if (segLen <= 0) continue;
+    lenTotal += segLen;
+    const altMid = (a.altitudeGeomM + b.altitudeGeomM) / 2;
+    if (altMid < LOW_TOP) lenLow += segLen;
+    else if (altMid < MID_TOP) lenMid += segLen;
+    else lenHigh += segLen;
+  }
+  const fracLow = lenTotal > 0 ? lenLow / lenTotal : 0;
+  const fracMid = lenTotal > 0 ? lenMid / lenTotal : 0;
+  const fracHigh = lenTotal > 0 ? lenHigh / lenTotal : 0;
+  const blockLow = fracLow * (covLow / 100) * VLD_CLOUD_OPACITY_FACTORS.low;
+  const blockMid = fracMid * (covMid / 100) * VLD_CLOUD_OPACITY_FACTORS.mid;
+  const blockHighGeom = fracHigh * (covHigh / 100) * VLD_CLOUD_OPACITY_FACTORS.high;
+  const blockHighDiffuse = (covHigh / 100) * VLD_CLOUD_HIGH_DIFFUSE_FACTOR;
+  const blockHigh = Math.max(blockHighGeom, blockHighDiffuse);
+  const transmissionPath = (1 - blockLow) * (1 - blockMid) * (1 - blockHigh);
+  const cloudBlockPct = Math.round((1 - Math.max(0, Math.min(1, transmissionPath))) * 100);
+  return {
+    low: { coveragePct: covLow, pathFraction: fracLow, blockPct: Math.round(blockLow * 100) },
+    mid: { coveragePct: covMid, pathFraction: fracMid, blockPct: Math.round(blockMid * 100) },
+    high: { coveragePct: covHigh, pathFraction: fracHigh, blockPctGeometric: Math.round(blockHighGeom * 100), blockPctDiffuse: Math.round(blockHighDiffuse * 100), blockPct: Math.round(blockHigh * 100) },
+    cloudBlockPct,
+  };
+}
+
+function computeAodEffectiveV2(aodColumn, blh) {
+  if (aodColumn === null || aodColumn === undefined) return { aodColumn: null, aodEffective: null, fractionBL: null };
+  const p = VLD_AOD_BLH_PROXY_PARAMS;
+  const fractionBL = (blh === null || blh === undefined) ? 1.0 : Math.min(p.F_MAX, Math.max(p.F_MIN, blh / p.H_REF_M));
+  return { aodColumn, aodEffective: aodColumn * fractionBL, fractionBL };
+}
+
+function computeSpectralTransmissionV2(spot, h, aodRes) {
+  const rh = h.rh ?? null;
+  const distKm = spot.dist_km ?? null;
+  if (aodRes.aodEffective === null || distKm === null || distKm <= 0) return { transmission550: null, transmission850: null };
+  const sigmaBase550 = aodRes.aodEffective * VLD_LEGACY_KOSCH_CALIBRATION.value;
+  const rhFactor = (rh !== null) ? 1 / Math.pow(1 - Math.min(rh, 95) / 100, 0.3) : 1;
+  const sigma550 = Math.max(sigmaBase550 * rhFactor, 0.0001);
+  const sigma850 = sigma550 * Math.pow(850 / 550, -VLD_ANGSTROM_ALPHA_DEFAULT);
+  return { transmission550: Math.exp(-sigma550 * distKm), transmission850: Math.exp(-sigma850 * distKm) };
+}
+
+// Sous-score Air (transparence) — RH utilisée UNE seule fois par usage physique
+function computeAtmosphereSubscoreV2(spot, h, aodRes) {
+  let score = 0, maxScore = 0;
+  const aodColumn = h.aod_bc ?? h.aod ?? null;
+  const rh = h.rh ?? null;
+  const distKm = spot.dist_km ?? null;
+  const _atmPointSigma = (aodPoint, rhPoint) => {
+    if (aodPoint == null || !isFinite(aodPoint) || rhPoint == null || !isFinite(rhPoint)) return null;
+    const sigmaBase = aodPoint * VLD_LEGACY_KOSCH_CALIBRATION.value;
+    const rhFactor = 1 / Math.pow(1 - Math.min(rhPoint, 95) / 100, 0.3);
+    return Math.max(sigmaBase * rhFactor, 0.0001);
+  };
+  const sigmaObsPoint = _atmPointSigma(h.aod_obs, h.rh);
+  const sigmaMidPoint = _atmPointSigma(h.aod_mid, h.rh_mid);
+  const pointwiseCandidates = [];
+  if (sigmaObsPoint != null) pointwiseCandidates.push({ sigma: sigmaObsPoint });
+  if (sigmaMidPoint != null) pointwiseCandidates.push({ sigma: sigmaMidPoint });
+  let sigma = null, sigmaSource = null;
+  if (pointwiseCandidates.length > 0) {
+    sigma = pointwiseCandidates.reduce((a, b) => (b.sigma > a.sigma ? b : a)).sigma;
+    sigmaSource = 'POINTWISE';
+  } else if (aodColumn !== null) {
+    const rhFactor = (rh !== null) ? 1 / Math.pow(1 - Math.min(rh, 95) / 100, 0.3) : 1;
+    sigma = Math.max(aodColumn * VLD_LEGACY_KOSCH_CALIBRATION.value * rhFactor, 0.0001);
+    sigmaSource = 'AGGREGATE';
+  } else if (rh !== null) {
+    const RH_MAX = 40, RH_MIN = 95;
+    const rhOnlyScore = Math.max(0, Math.min(60, 60 * (RH_MIN - rh) / (RH_MIN - RH_MAX)));
+    score += rhOnlyScore; maxScore += 60;
+    sigmaSource = 'RH_ONLY_FALLBACK';
+  }
+  if (sigmaSource !== 'RH_ONLY_FALLBACK') {
+    if (sigma !== null && distKm !== null && distKm > 0) {
+      const lt = h._lightingType;
+      const C0 = lt === 'BACKLIGHT_PERFECT' ? 1.3 : lt === 'BACKLIGHT_GOOD' ? 1.15 : lt === 'FRONT_LIGHT' ? 0.8 : 1.0;
+      const dVis = -Math.log(0.02 / C0) / sigma;
+      const ratio = dVis / distKm;
+      const koschScore = ratio >= 1.3 ? 60 : ratio >= 1.0 ? 42 : ratio >= 0.85 ? 18 : 0;
+      score += koschScore; maxScore += 60;
+    }
+  }
+  const dust = h.dust ?? null;
+  if (dust !== null) { score += dust < 20 ? 15 : dust < 80 ? 9 : dust < 200 ? 3 : 0; maxScore += 15; }
+  const pm10 = h.pm10 ?? null;
+  if (pm10 !== null) { score += pm10 < 30 ? 10 : pm10 < 60 ? 7 : pm10 < 100 ? 3 : 0; maxScore += 10; }
+  const cape = h.cape ?? null;
+  if (cape !== null) { score += cape < 200 ? 10 : cape < 500 ? 7 : cape < 1000 ? 3 : 0; maxScore += 10; }
+  const rh_sol = (h.rh_alt ?? h.rh) ?? null;
+  const rh_850 = h.rh_850 ?? null;
+  if (rh_sol !== null && rh_850 !== null) {
+    const deltaRH = rh_sol - rh_850;
+    score += deltaRH > 30 ? 0 : deltaRH > 15 ? 2 : 5; maxScore += 5;
+  }
+  const scorePct = maxScore > 0 ? Math.round((score / maxScore) * 100) : null;
+  return { scorePct, rawScore: score, maxScore, sigma, sigmaSource };
+}
+
+// Sous-score géométrie solaire + solarVeilPenalty (couplé AOD/RH/turbidité)
+function computeSolarGeometrySubscoreV2(h, sigma, sigmaSource) {
+  const lt = h._lightingType ?? null;
+  const diff = h._sunTargetDiffDeg ?? null;
+  const sunAlt = h._sunAltDeg ?? null;
+  if (!lt || lt === 'NO_SUN') return { scorePct: null, lightingType: lt, diffDeg: diff, sunAltDeg: sunAlt };
+  let scorePct;
+  switch (lt) {
+    case 'BACKLIGHT_PERFECT': scorePct = 100; break;
+    case 'BACKLIGHT_GOOD': scorePct = 90; break;
+    case 'LATERAL_GRAZING': scorePct = 85; break;
+    case 'FRONT_LIGHT':
+      if (diff !== null && diff <= 20) scorePct = 20;
+      else if (diff !== null && diff <= 45) scorePct = 50;
+      else scorePct = 75;
+      break;
+    default: scorePct = null;
+  }
+  const SIGMA_CLEAR = 0.05, SIGMA_HAZY = 0.30, RH_CLEAR = 40, RH_HAZY = 90;
+  const clamp01 = (x) => Math.max(0, Math.min(1, x));
+  let turbidityFactor = null;
+  if (sigma != null && isFinite(sigma)) turbidityFactor = clamp01((sigma - SIGMA_CLEAR) / (SIGMA_HAZY - SIGMA_CLEAR));
+  else if (sigmaSource === 'RH_ONLY_FALLBACK' && h.rh != null && isFinite(h.rh)) turbidityFactor = clamp01((h.rh - RH_CLEAR) / (RH_HAZY - RH_CLEAR));
+  if (scorePct !== null && turbidityFactor !== null && sunAlt !== null && diff !== null) {
+    const MAX_VEIL_PENALTY = 40;
+    const altFactor = clamp01(1 - sunAlt / 20);
+    const diffFactor = clamp01(1 - diff / 120);
+    const veilPenalty = MAX_VEIL_PENALTY * altFactor * diffFactor * turbidityFactor;
+    if (veilPenalty > 0.5) scorePct = Math.max(0, Math.round(scorePct - veilPenalty));
+  }
+  return { scorePct, lightingType: lt, diffDeg: diff, sunAltDeg: sunAlt };
+}
+
+function computeMirageRegimeV2(k) {
+  if (k === null || k === undefined) return { regime: null, intensity: null, mirageRisk: null };
+  const K_INFERIOR_THRESHOLD = 0.10, K_MIN = -0.05, K_STANDARD = 0.15, K_MAX = 0.45;
+  let regime, intensity;
+  if (k < K_INFERIOR_THRESHOLD) { regime = 'mirage_inferieur'; intensity = Math.min(1, Math.max(0, (K_INFERIOR_THRESHOLD - k) / (K_INFERIOR_THRESHOLD - K_MIN))); }
+  else if (k > K_STANDARD) { regime = 'mirage_superieur'; intensity = Math.min(1, Math.max(0, (k - K_STANDARD) / (K_MAX - K_STANDARD))); }
+  else { regime = 'standard'; intensity = 0; }
+  return { regime, intensity, mirageRisk: regime === 'mirage_inferieur' ? intensity : 0 };
+}
+
+function computeHardEliminatorsV2(precipPct, cloudBlockPct, transmission550) {
+  const reasons = [];
+  const caps = [];
+  if (precipPct != null && precipPct > 70) { reasons.push('heavy_precip'); caps.push(Math.max(10, 100 - (precipPct - 70) * 3)); }
+  if (cloudBlockPct != null && cloudBlockPct >= 90) { reasons.push('cloud_path_blocked'); caps.push(Math.max(10, 100 - (cloudBlockPct - 90) * 9)); }
+  if (transmission550 != null && transmission550 < 0.05) { reasons.push('transmission_near_zero'); caps.push(Math.max(10, 10 + (transmission550 / 0.05) * 90)); }
+  const cap = caps.length > 0 ? Math.min(...caps) : 100;
+  return { eliminated: reasons.length > 0, reasons, cap };
+}
+
+function computeRegimeBonusV2(h, spot) {
+  const breakdown = [];
+  const CAP_TOTAL = 12;
+  const slpVal = h.slp ?? 0, windDir = h.wind_dir ?? null, windSpd = h.wind ?? 0, rh = h.rh ?? 100;
+  if (slpVal >= 1022) breakdown.push({ key: 'anticyclone', pts: Math.min(1, (slpVal - 1022) / 15) * 6 });
+  const isNorthWind = windDir !== null && ((windDir >= 300 && windDir <= 360) || (windDir >= 0 && windDir <= 45));
+  if (slpVal >= 1018 && isNorthWind && rh < 65) {
+    const windFactor = Math.min(1, windSpd / 40);
+    const dryFactor = Math.min(1, Math.max(0, 65 - rh) / 65);
+    breakdown.push({ key: 'postfront', pts: ((windFactor + dryFactor) / 2) * 5 });
+  }
+  const isMistralSpot = spot.type === 'montagne_pyrenees' || spot.type === 'mediterranee_corse' || spot.particularites?.mistral === true;
+  const isMistralWind = windDir !== null && windDir >= 280 && windDir <= 360 && windSpd >= 28;
+  if (isMistralSpot && isMistralWind) breakdown.push({ key: 'mistral', pts: Math.min(1, (windSpd - 28) / 40) * 5 });
+  const rawTotal = breakdown.reduce((s, r) => s + r.pts, 0);
+  return { bonusPct: Math.min(CAP_TOTAL, rawTotal), breakdown };
+}
+
+function computeWeightedSynthesisV2(subscores, regimeRes, elimRes) {
+  const weights = VLD_SYNTHESIS_WEIGHTS_V1;
+  const keys = ['atmosphere', 'cloud', 'refraction', 'solar']; // resolutionEffective exclu (§ non calibré)
+  const available = keys.filter((k) => subscores[k] != null && isFinite(subscores[k]));
+  if (available.length === 0) return { scorePct: null, weightsUsed: {} };
+  const weightSum = available.reduce((s, k) => s + weights[k], 0);
+  const weightsUsed = {};
+  let weighted = 0;
+  available.forEach((k) => { const wNorm = weights[k] / weightSum; weightsUsed[k] = wNorm; weighted += subscores[k] * wNorm; });
+  let scorePct = Math.min(100, weighted + regimeRes.bonusPct);
+  if (elimRes.eliminated) scorePct = Math.min(scorePct, elimRes.cap);
+  const softCaps = [];
+  if (subscores.atmosphere != null && isFinite(subscores.atmosphere)) {
+    const x = subscores.atmosphere;
+    let cap = 100;
+    if (x < 25) cap = 20 + x * (30 / 25);
+    else if (x < 40) cap = 50 + (x - 25) * (50 / 15);
+    if (cap < 100) softCaps.push(cap);
+  }
+  if (subscores.cloud != null && isFinite(subscores.cloud)) {
+    const x = subscores.cloud;
+    let cap = 100;
+    if (x < 30) cap = 20 + x * (35 / 30);
+    else if (x < 50) cap = 55 + (x - 30) * (45 / 20);
+    if (cap < 100) softCaps.push(cap);
+  }
+  if (softCaps.length > 0) { const tightest = Math.min(...softCaps); if (tightest < scorePct) scorePct = tightest; }
+  scorePct = Math.round(Math.max(0, scorePct));
+  return { scorePct, weightsUsed };
+}
+
+// Orchestrateur V2 — v2.score.final = synthèse pondérée, repli V1 sinon.
+export function wrapLegacyResult(spot, h, k, refractionLevelsOverride) {
+  const v1 = scoreDay(spot, h);
+  const ipr = calcIPR(spot, k, h);
+  const aodColumn = h.aod_bc ?? h.aod ?? null;
+  const blh = h.blh ?? null;
+  const aodRes = computeAodEffectiveV2(aodColumn, blh);
+  const atmSub = computeAtmosphereSubscoreV2(spot, h, aodRes);
+  const spectral = computeSpectralTransmissionV2(spot, h, aodRes);
+  const refractionLevels = refractionLevelsOverride !== undefined ? refractionLevelsOverride : (h._refractionLevels ?? null);
+  const mirageRegime = computeMirageRegimeV2(k);
+  const sightlineRes = buildSightline(spot);
+  const cloudRes = computeCloudPathV2(sightlineRes, h);
+  const solarRes = computeSolarGeometrySubscoreV2(h, atmSub.sigma, atmSub.sigmaSource);
+
+  const scoreSub = {
+    atmosphere: atmSub.scorePct,
+    cloud: cloudRes.cloudBlockPct != null ? (100 - cloudRes.cloudBlockPct) : null,
+    refraction: ipr ? ipr.fracRefraction * 100 : null,
+    solar: solarRes.scorePct,
+    resolutionEffective: null,
+  };
+  const elimRes = computeHardEliminatorsV2(h.precip, cloudRes.cloudBlockPct, spectral.transmission550);
+  const regimeRes = computeRegimeBonusV2(h, spot);
+  const synthesisRes = computeWeightedSynthesisV2(scoreSub, regimeRes, elimRes);
+  const finalScore = (synthesisRes.scorePct != null && Number.isFinite(synthesisRes.scorePct)) ? synthesisRes.scorePct : v1.score;
+
+  return {
+    v1, ipr, atmSub, spectral, cloudRes, solarRes, mirageRegime, elimRes, regimeRes,
+    kEffective: k, refractionLevels,
+    score: { atmosphere: scoreSub.atmosphere, cloud: scoreSub.cloud, refraction: scoreSub.refraction, solar: scoreSub.solar, synthesis: synthesisRes.scorePct, final: finalScore, weightsUsed: synthesisRes.weightsUsed },
+  };
+}
+
+// Score final affiché = synthèse V2 (repli V1). Signature compatible fetchSpot.
+export function getV2FinalScore(spot, h, k, refractionLevelsOverride) {
+  const kk = (k !== undefined && k !== null) ? k : h.k_bislin;
+  const v1 = scoreDay(spot, h);
+  if (kk == null || !isFinite(kk)) return { ...v1, _v1Score: v1.score };
+  const v2 = wrapLegacyResult(spot, h, kk, refractionLevelsOverride !== undefined ? refractionLevelsOverride : h._refractionLevels);
+  if (v2.score.synthesis != null && isFinite(v2.score.synthesis)) {
+    return { ...v1, score: v2.score.synthesis, _v1Score: v1.score, _v2: v2.score, _v2full: v2 };
+  }
+  return { ...v1, _v1Score: v1.score, _v2: v2.score, _v2full: v2 };
 }
 
 /* ═══════════════ SCORE INFRAROUGE ═══════════════ */
@@ -497,7 +802,7 @@ export function getIRScore(fc, di, spot) {
 const CACHE_TTL = 12 * 3600 * 1000;
 
 export async function fetchSpot(spot, pastDays = 0) {
-  const CACHE_KEY = `vld_cache_${spot.id}_${pastDays}`;
+  const CACHE_KEY = `vld_cache_v2_${spot.id}_${pastDays}`;
   const saveToCache = (data) => { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data })); } catch (e) {} };
   const loadFromCache = () => {
     try {

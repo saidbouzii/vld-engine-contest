@@ -1,8 +1,19 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { api } from "@/lib/api";
-import { fetchSpot } from "@/engine/vldEngine";
+import { fetchSpot, haversineKm, bearingDeg } from "@/engine/vldEngine";
 
 const ForecastContext = createContext(null);
+
+// Recalcule dist_km + azimut depuis les coordonnées via le moteur (orthodromie),
+// au lieu des valeurs de seed codées en dur.
+function normalizeSpot(s) {
+  if (s?.obs && s?.tgt && Number.isFinite(s.obs.lat) && Number.isFinite(s.tgt.lat)) {
+    const dist = Math.round(haversineKm(s.obs.lat, s.obs.lon, s.tgt.lat, s.tgt.lon));
+    const az = Math.round(bearingDeg(s.obs.lat, s.obs.lon, s.tgt.lat, s.tgt.lon) * 10) / 10;
+    return { ...s, dist_km: dist, azimut: az };
+  }
+  return s;
+}
 
 export function ForecastProvider({ children }) {
   const [spots, setSpots] = useState([]);
@@ -17,8 +28,9 @@ export function ForecastProvider({ children }) {
     setLoadingSpots(true);
     try {
       const res = await api.get("/spots");
-      setSpots(res.data);
-      return res.data;
+      const spotsN = res.data.map(normalizeSpot);
+      setSpots(spotsN);
+      return spotsN;
     } finally {
       setLoadingSpots(false);
     }
