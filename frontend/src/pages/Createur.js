@@ -1,15 +1,9 @@
-import React, { useMemo, useState, useRef } from "react";
-import { Panel, CornerBrackets } from "@/components/hud";
+import React, { useMemo, useState, useRef, useEffect } from "react";
+import { CornerBrackets } from "@/components/hud";
 import { useForecasts } from "@/context/ForecastContext";
-import {
-  haversineKm, bearingDeg, generateMidPoints, computeMidPointCount,
-  fetchSpot, detectRouteSuggestions, scoreColor, verdict,
-} from "@/engine/vldEngine";
+import { haversineKm, bearingDeg, computeMidPointCount } from "@/engine/vldEngine";
 import { api } from "@/lib/api";
-import {
-  MapPin, Eye, Crosshair, Route, Zap, Save, RotateCcw, Download, Upload,
-  Compass, Activity, Sparkles, Loader2, Check,
-} from "lucide-react";
+import { MapPin, Eye, Crosshair, Route, Zap, Save, RotateCcw, Download, Upload, Calculator, RefreshCw, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 const COUNTRIES = [
@@ -30,93 +24,136 @@ const DEFAULT_DRAFT = {
   type: "montagne_pyrenees", mistral: false, dust: false,
 };
 
+// Interpolation grand-cercle HAUTE PRÉCISION (aucun arrondi) — pour les points
+// milieu du Créateur. computeMidPointCount (moteur V2) fixe le nombre de points.
+function gcInterpFull(lat1, lon1, lat2, lon2, f) {
+  const toRad = (d) => (d * Math.PI) / 180, toDeg = (r) => (r * 180) / Math.PI;
+  const p1 = toRad(lat1), l1 = toRad(lon1), p2 = toRad(lat2), l2 = toRad(lon2);
+  const dsig = 2 * Math.asin(Math.sqrt(Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin((l2 - l1) / 2) ** 2));
+  if (dsig === 0) return { lat: lat1, lon: lon1 };
+  const A = Math.sin((1 - f) * dsig) / Math.sin(dsig);
+  const B = Math.sin(f * dsig) / Math.sin(dsig);
+  const x = A * Math.cos(p1) * Math.cos(l1) + B * Math.cos(p2) * Math.cos(l2);
+  const y = A * Math.cos(p1) * Math.sin(l1) + B * Math.cos(p2) * Math.sin(l2);
+  const z = A * Math.sin(p1) + B * Math.sin(p2);
+  return { lat: toDeg(Math.atan2(z, Math.sqrt(x * x + y * y))), lon: toDeg(Math.atan2(y, x)) };
+}
+function genMidsFull(lat1, lon1, lat2, lon2, distKm) {
+  const n = computeMidPointCount(distKm);
+  const pts = [];
+  for (let i = 1; i <= n; i++) pts.push(gcInterpFull(lat1, lon1, lat2, lon2, i / (n + 1))); // PAS d'arrondi
+  return pts;
+}
+const fmt = (x, dp = 5) => (x == null || isNaN(x) ? "—" : Number(x).toFixed(dp)); // cosmétique uniquement
+
 export default function Createur() {
   const { spots, refresh } = useForecasts();
   const [d, setD] = useState(DEFAULT_DRAFT);
   const [editingId, setEditingId] = useState(null);
-  const [analyzing, setAnalyzing] = useState(false);
-  const [result, setResult] = useState(null);
   const [saving, setSaving] = useState(false);
   const fileRef = useRef(null);
+
+  // dist/azimut ÉDITABLES (strings) + drapeau "manuel" pour ne pas écraser
+  const [distStr, setDistStr] = useState("");
+  const [azStr, setAzStr] = useState("");
+  const [geoManual, setGeoManual] = useState(false);
+  // points milieu ÉDITABLES (strings haute précision) + mode
+  const [mids, setMids] = useState([]); // [{lat:string, lon:string}]
+  const [midMode, setMidMode] = useState("auto"); // 'auto' | 'manual'
 
   const set = (k, v) => setD((p) => ({ ...p, [k]: v }));
 
   const nums = useMemo(() => {
-    const p = (x) => (x === "" || x === null || isNaN(parseFloat(x)) ? null : parseFloat(x));
+    const p = (x) => (x === "" || x == null || isNaN(parseFloat(x)) ? null : parseFloat(x));
     return { obsLat: p(d.obsLat), obsLon: p(d.obsLon), obsAlt: p(d.obsAlt), tgtLat: p(d.tgtLat), tgtLon: p(d.tgtLon), tgtAlt: p(d.tgtAlt) };
   }, [d]);
-
   const hasAB = nums.obsLat != null && nums.obsLon != null && nums.tgtLat != null && nums.tgtLon != null;
 
-  // Calcul géodésique live (orthodromie) — jamais saisi manuellement
-  const geo = useMemo(() => {
-    if (!hasAB) return { dist: null, az: null, midpoints: [], count: 0 };
-    const dist = haversineKm(nums.obsLat, nums.obsLon, nums.tgtLat, nums.tgtLon);
-    const az = bearingDeg(nums.obsLat, nums.obsLon, nums.tgtLat, nums.tgtLon);
-    const mps = generateMidPoints(nums.obsLat, nums.obsLon, nums.tgtLat, nums.tgtLon, dist);
-    const count = computeMidPointCount(dist);
-    const withDist = mps.map((m, i) => ({ ...m, cum: Math.round((dist * (i + 1)) / (mps.length + 1)) }));
-    return { dist: Math.round(dist), az: Math.round(az * 10) / 10, midpoints: withDist, count };
+  // Valeurs géodésiques calculées (haute précision) depuis A/B
+  const calc = useMemo(() => {
+    if (!hasAB) return { dist: null, az: null };
+    return {
+      dist: haversineKm(nums.obsLat, nums.obsLon, nums.tgtLat, nums.tgtLon),
+      az: bearingDeg(nums.obsLat, nums.obsLon, nums.tgtLat, nums.tgtLon),
+    };
   }, [hasAB, nums]);
 
-  const buildSpot = (id) => ({
-    id: id || `spot_${Date.now()}`,
-    name: d.name || "Spot sans nom", target: d.target, country: d.country, color: d.color,
-    obs: { lat: nums.obsLat, lon: nums.obsLon, alt: nums.obsAlt ?? 0 },
-    tgt: { lat: nums.tgtLat, lon: nums.tgtLon, alt: nums.tgtAlt ?? 0 },
-    mid: geo.midpoints.map((m) => ({ lat: m.lat, lon: m.lon, alt: 0 })),
-    dist_km: geo.dist, azimut: geo.az, type: d.type, criteria: {},
-    particularites: { mistral: d.mistral, dust: d.dust }, custom: true,
-  });
+  // Proposition auto de dist/azimut UNIQUEMENT si l'utilisateur ne les a pas saisis manuellement
+  useEffect(() => {
+    if (!hasAB || geoManual) return;
+    setDistStr(String(Math.round(calc.dist)));
+    setAzStr(String(Math.round(calc.az * 10) / 10));
+  }, [calc.dist, calc.az, hasAB, geoManual]);
 
-  const analyze = async () => {
-    if (!hasAB) { toast.error("Renseigne les coordonnées de l'observateur ET de la cible."); return; }
-    setAnalyzing(true); setResult(null);
-    const spot = buildSpot(`draft_${Date.now()}`);
-    try {
-      localStorage.removeItem(`vld_cache_v2_${spot.id}_0`);
-      const daily = await fetchSpot(spot, 0);
-      localStorage.removeItem(`vld_cache_v2_${spot.id}_0`);
-      let best = null;
-      daily.forEach((day) => { if (best == null || (day.score ?? 0) > (best.score ?? 0)) best = day; });
-      setResult({
-        score: best?.score ?? null, sub: best?._v2 ?? null, raw: best?.raw ?? {},
-        suggestions: detectRouteSuggestions(best?.raw),
-        date: best?.date,
-      });
-    } catch (e) {
-      toast.error("Échec de la récupération des données Open-Meteo pour ce trajet.");
-    } finally {
-      setAnalyzing(false);
-    }
+  // Génération auto des points milieu (grand cercle, haute précision) — pas en mode manuel
+  useEffect(() => {
+    if (!hasAB || midMode !== "auto") return;
+    const g = genMidsFull(nums.obsLat, nums.obsLon, nums.tgtLat, nums.tgtLon, calc.dist);
+    setMids(g.map((m) => ({ lat: String(m.lat), lon: String(m.lon) })));
+  }, [calc.dist, nums.obsLat, nums.obsLon, nums.tgtLat, nums.tgtLon, hasAB, midMode]);
+
+  const midCount = hasAB ? computeMidPointCount(calc.dist) : 0;
+
+  const recalcFromAB = () => {
+    if (!hasAB) { toast.error("Renseigne A et B d'abord."); return; }
+    setGeoManual(false);
+    setDistStr(String(Math.round(calc.dist)));
+    setAzStr(String(Math.round(calc.az * 10) / 10));
+    setMidMode("auto");
+    const g = genMidsFull(nums.obsLat, nums.obsLon, nums.tgtLat, nums.tgtLon, calc.dist);
+    setMids(g.map((m) => ({ lat: String(m.lat), lon: String(m.lon) })));
+    toast.success("Distance, azimut et points milieu recalculés depuis A → B.");
+  };
+  const regenMids = () => {
+    if (!hasAB) { toast.error("Renseigne A et B d'abord."); return; }
+    setMidMode("auto");
+    const g = genMidsFull(nums.obsLat, nums.obsLon, nums.tgtLat, nums.tgtLon, calc.dist);
+    setMids(g.map((m) => ({ lat: String(m.lat), lon: String(m.lon) })));
+    toast.success("Points milieu régénérés sur la géodésique.");
+  };
+  const editMid = (i, k, v) => {
+    setMidMode("manual"); // édition manuelle → ne plus écraser automatiquement
+    setMids((prev) => prev.map((m, idx) => (idx === i ? { ...m, [k]: v } : m)));
   };
 
-  const applySuggestions = () => {
-    if (!result?.suggestions?.length) return;
-    const patch = {};
-    result.suggestions.forEach((s) => { if (s.apply) patch[s.apply] = true; });
-    if (Object.keys(patch).length === 0) { toast.info("Aucune suggestion applicable comme particularité."); return; }
-    setD((p) => ({ ...p, ...patch }));
-    toast.success("Suggestions appliquées aux particularités du spot.");
+  // Construit l'objet Spot — coordonnées NON tronquées (parseFloat direct)
+  const buildSpot = (id) => {
+    const midClean = mids
+      .map((m) => ({ lat: parseFloat(m.lat), lon: parseFloat(m.lon), alt: 0 }))
+      .filter((m) => Number.isFinite(m.lat) && Number.isFinite(m.lon));
+    const dist = distStr !== "" && !isNaN(parseFloat(distStr)) ? parseFloat(distStr) : (calc.dist != null ? Math.round(calc.dist) : 0);
+    const az = azStr !== "" && !isNaN(parseFloat(azStr)) ? parseFloat(azStr) : (calc.az != null ? calc.az : null);
+    return {
+      id, name: d.name || "Spot sans nom", target: d.target, country: d.country, color: d.color,
+      obs: { lat: nums.obsLat, lon: nums.obsLon, alt: nums.obsAlt ?? 0 },
+      tgt: { lat: nums.tgtLat, lon: nums.tgtLon, alt: nums.tgtAlt ?? 0 },
+      mid: midClean, dist_km: dist, azimut: az, type: d.type, criteria: {},
+      particularites: { mistral: d.mistral, dust: d.dust }, custom: true,
+    };
   };
 
   const save = async () => {
-    if (!hasAB) { toast.error("Coordonnées A/B requises."); return; }
+    if (!hasAB) { toast.error("Coordonnées A/B requises (latitude + longitude)."); return; }
     if (!d.name.trim()) { toast.error("Donne un nom au spot."); return; }
     setSaving(true);
     try {
-      const spot = buildSpot(editingId || undefined);
       if (editingId) {
+        const spot = buildSpot(editingId);
         await api.put(`/spots/${editingId}`, spot);
         toast.success("Spot mis à jour.");
       } else {
-        const { id, ...body } = spot;
-        await api.post("/spots", { ...body, id: `spot_${Date.now().toString(36)}` });
+        const { id, ...body } = buildSpot(undefined); // laisse le backend générer l'id
+        await api.post("/spots", body);
         toast.success("Spot créé et sauvegardé.");
       }
       await refresh();
     } catch (e) {
-      toast.error("Erreur lors de l'enregistrement.");
+      // Cause réelle exposée (pas masquée) : statut + detail backend
+      const status = e?.response?.status;
+      const detail = e?.response?.data?.detail ?? e?.response?.data ?? e?.message;
+      console.error("[Créateur] Échec enregistrement", status, detail, e);
+      if (status === 401) toast.error("Session expirée — reconnecte-toi puis réessaie.");
+      else toast.error(`Échec enregistrement (${status ?? "réseau"}): ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
     } finally {
       setSaving(false);
     }
@@ -124,18 +161,29 @@ export default function Createur() {
 
   const loadSpot = (id) => {
     const s = spots.find((x) => x.id === id);
-    if (!s) { setEditingId(null); setD(DEFAULT_DRAFT); setResult(null); return; }
-    setEditingId(s.id); setResult(null);
+    if (!s) { reset(); return; }
+    setEditingId(s.id);
+    setGeoManual(true); // valeurs chargées : ne pas écraser
     setD({
       name: s.name, target: s.target || "", country: s.country || "fr", color: s.color || "#00f0ff",
       obsLat: String(s.obs.lat), obsLon: String(s.obs.lon), obsAlt: String(s.obs.alt ?? ""),
       tgtLat: String(s.tgt.lat), tgtLon: String(s.tgt.lon), tgtAlt: String(s.tgt.alt ?? ""),
-      type: s.type || "montagne_pyrenees",
-      mistral: !!s.particularites?.mistral, dust: !!s.particularites?.dust,
+      type: s.type || "montagne_pyrenees", mistral: !!s.particularites?.mistral, dust: !!s.particularites?.dust,
     });
+    setDistStr(s.dist_km != null ? String(s.dist_km) : "");
+    setAzStr(s.azimut != null ? String(s.azimut) : "");
+    if (Array.isArray(s.mid) && s.mid.length) {
+      setMidMode("manual"); // points sauvegardés : conserver, ne pas régénérer
+      setMids(s.mid.map((m) => ({ lat: String(m.lat), lon: String(m.lon) })));
+    } else {
+      setMidMode("auto"); setMids([]);
+    }
   };
 
-  const reset = () => { setD(DEFAULT_DRAFT); setEditingId(null); setResult(null); };
+  const reset = () => {
+    setD(DEFAULT_DRAFT); setEditingId(null); setGeoManual(false);
+    setDistStr(""); setAzStr(""); setMids([]); setMidMode("auto");
+  };
 
   const exportSpot = () => {
     const blob = new Blob([JSON.stringify(buildSpot(editingId || undefined), null, 2)], { type: "application/json" });
@@ -149,28 +197,29 @@ export default function Createur() {
     r.onload = () => {
       try {
         const s = JSON.parse(r.result);
-        setEditingId(null); setResult(null);
+        setEditingId(null); setGeoManual(true);
         setD({
           name: s.name || "", target: s.target || "", country: s.country || "fr", color: s.color || "#00f0ff",
           obsLat: String(s.obs?.lat ?? ""), obsLon: String(s.obs?.lon ?? ""), obsAlt: String(s.obs?.alt ?? ""),
           tgtLat: String(s.tgt?.lat ?? ""), tgtLon: String(s.tgt?.lon ?? ""), tgtAlt: String(s.tgt?.alt ?? ""),
           type: s.type || "montagne_pyrenees", mistral: !!s.particularites?.mistral, dust: !!s.particularites?.dust,
         });
+        setDistStr(s.dist_km != null ? String(s.dist_km) : "");
+        setAzStr(s.azimut != null ? String(s.azimut) : "");
+        if (Array.isArray(s.mid) && s.mid.length) { setMidMode("manual"); setMids(s.mid.map((m) => ({ lat: String(m.lat), lon: String(m.lon) }))); }
+        else { setMidMode("auto"); setMids([]); }
         toast.success("Spot importé.");
       } catch { toast.error("Fichier JSON invalide."); }
     };
     r.readAsText(f);
   };
 
-  const midMapUrl = geo.midpoints.length
-    ? `https://www.windy.com/?${geo.midpoints[Math.floor(geo.midpoints.length / 2)].lat},${geo.midpoints[Math.floor(geo.midpoints.length / 2)].lon},7`
-    : null;
+  const cum = (i) => (calc.dist != null ? Math.round((calc.dist * (i + 1)) / (mids.length + 1)) : null);
 
   return (
     <div className="hud-panel magenta relative anim-in p-4 lg:p-5">
       <CornerBrackets color="magenta" />
 
-      {/* Header */}
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-head text-2xl font-bold tracking-tight glow-cyan lg:text-3xl">CRÉATEUR DE SPOT</h1>
@@ -186,154 +235,85 @@ export default function Createur() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_300px]">
-        {/* ═══ FORM ═══ */}
-        <div className="space-y-4">
-          {/* Identité */}
-          <Section icon={<MapPin size={15} />} title="Identité du spot">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Field label="Nom du spot" span2>
-                <input data-testid="spot-name-input" value={d.name} onChange={(e) => set("name", e.target.value)} placeholder="Crêt de la Perdrix" className="inp" />
-              </Field>
-              <Field label="Cible visée" span2>
-                <input data-testid="target-input" value={d.target} onChange={(e) => set("target", e.target.value)} placeholder="Pic du Midi d'Ossau" className="inp" />
-              </Field>
-              <Field label="Pays">
-                <select data-testid="country-select" value={d.country} onChange={(e) => set("country", e.target.value)} className="inp">
-                  {COUNTRIES.map((c) => <option key={c.v} value={c.v}>{c.l}</option>)}
-                </select>
-              </Field>
-              <Field label="Type de trajet">
-                <select data-testid="type-select" value={d.type} onChange={(e) => set("type", e.target.value)} className="inp">
-                  {TYPES.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}
-                </select>
-              </Field>
-              <Field label="Couleur" span2>
-                <div className="flex items-center gap-1.5 pt-1">
-                  {SWATCHES.map((c) => (
-                    <button key={c} onClick={() => set("color", c)} className="h-6 w-6 rounded-full border-2 transition-transform hover:scale-110"
-                      style={{ background: c, borderColor: d.color === c ? "#fff" : "transparent", boxShadow: `0 0 8px ${c}` }} />
-                  ))}
-                </div>
-              </Field>
+      <div className="space-y-4">
+        {/* Identité */}
+        <Section icon={<MapPin size={15} />} title="Identité du spot">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Field label="Nom du spot" span2><input data-testid="spot-name-input" value={d.name} onChange={(e) => set("name", e.target.value)} placeholder="Crêt de la Perdrix" className="inp" /></Field>
+            <Field label="Cible visée" span2><input data-testid="target-input" value={d.target} onChange={(e) => set("target", e.target.value)} placeholder="Pic du Midi d'Ossau" className="inp" /></Field>
+            <Field label="Pays"><select data-testid="country-select" value={d.country} onChange={(e) => set("country", e.target.value)} className="inp">{COUNTRIES.map((c) => <option key={c.v} value={c.v}>{c.l}</option>)}</select></Field>
+            <Field label="Type de trajet"><select data-testid="type-select" value={d.type} onChange={(e) => set("type", e.target.value)} className="inp">{TYPES.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}</select></Field>
+            <Field label="Couleur" span2>
+              <div className="flex items-center gap-1.5 pt-1">
+                {SWATCHES.map((c) => <button key={c} onClick={() => set("color", c)} className="h-6 w-6 rounded-full border-2 transition-transform hover:scale-110" style={{ background: c, borderColor: d.color === c ? "#fff" : "transparent", boxShadow: `0 0 8px ${c}` }} />)}
+              </div>
+            </Field>
+          </div>
+        </Section>
+
+        {/* A / B */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Section icon={<Eye size={15} />} title="Point d'observation (A)">
+            <div className="grid grid-cols-3 gap-2">
+              <Field label="Latitude"><input data-testid="obs-lat" value={d.obsLat} onChange={(e) => set("obsLat", e.target.value)} placeholder="45.382489" className="inp mono" /></Field>
+              <Field label="Longitude"><input data-testid="obs-lon" value={d.obsLon} onChange={(e) => set("obsLon", e.target.value)} placeholder="4.572778" className="inp mono" /></Field>
+              <Field label="Altitude (m)"><input data-testid="obs-alt" value={d.obsAlt} onChange={(e) => set("obsAlt", e.target.value)} placeholder="1432" className="inp mono" /></Field>
             </div>
           </Section>
+          <Section icon={<Crosshair size={15} />} title="Point cible (B)">
+            <div className="grid grid-cols-3 gap-2">
+              <Field label="Latitude"><input data-testid="tgt-lat" value={d.tgtLat} onChange={(e) => set("tgtLat", e.target.value)} placeholder="42.845469" className="inp mono" /></Field>
+              <Field label="Longitude"><input data-testid="tgt-lon" value={d.tgtLon} onChange={(e) => set("tgtLon", e.target.value)} placeholder="-0.435125" className="inp mono" /></Field>
+              <Field label="Altitude (m)"><input data-testid="tgt-alt" value={d.tgtAlt} onChange={(e) => set("tgtAlt", e.target.value)} placeholder="2884" className="inp mono" /></Field>
+            </div>
+          </Section>
+        </div>
 
-          {/* Points A/B */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Section icon={<Eye size={15} />} title="Point d'observation (A)">
-              <div className="grid grid-cols-3 gap-2">
-                <Field label="Latitude"><input data-testid="obs-lat" value={d.obsLat} onChange={(e) => set("obsLat", e.target.value)} placeholder="45.3908" className="inp mono" /></Field>
-                <Field label="Longitude"><input data-testid="obs-lon" value={d.obsLon} onChange={(e) => set("obsLon", e.target.value)} placeholder="4.5747" className="inp mono" /></Field>
-                <Field label="Altitude (m)"><input data-testid="obs-alt" value={d.obsAlt} onChange={(e) => set("obsAlt", e.target.value)} placeholder="1432" className="inp mono" /></Field>
-              </div>
-            </Section>
-            <Section icon={<Crosshair size={15} />} title="Point cible (B)">
-              <div className="grid grid-cols-3 gap-2">
-                <Field label="Latitude"><input data-testid="tgt-lat" value={d.tgtLat} onChange={(e) => set("tgtLat", e.target.value)} placeholder="42.8451" className="inp mono" /></Field>
-                <Field label="Longitude"><input data-testid="tgt-lon" value={d.tgtLon} onChange={(e) => set("tgtLon", e.target.value)} placeholder="-0.4351" className="inp mono" /></Field>
-                <Field label="Altitude (m)"><input data-testid="tgt-alt" value={d.tgtAlt} onChange={(e) => set("tgtAlt", e.target.value)} placeholder="2884" className="inp mono" /></Field>
-              </div>
-            </Section>
+        {/* Trajet : distance/azimut éditables + points milieu éditables */}
+        <Section icon={<Route size={15} />} title="Détails du trajet (géodésique orthodromique)">
+          <div className="mb-3 flex flex-wrap items-end gap-3">
+            <Field label="Distance (km) — éditable"><input data-testid="dist-input" value={distStr} onChange={(e) => { setGeoManual(true); setDistStr(e.target.value); }} placeholder="—" className="inp mono w-28" /></Field>
+            <Field label="Azimut (°) — éditable"><input data-testid="azimut-input" value={azStr} onChange={(e) => { setGeoManual(true); setAzStr(e.target.value); }} placeholder="—" className="inp mono w-28" /></Field>
+            <div className="rounded-md border border-[#00f0ff]/20 bg-[#00f0ff]/5 px-3 py-2 text-center">
+              <div className="label-hud">Points milieu</div>
+              <div className="font-head text-lg font-bold text-[#00f0ff]" data-testid="calc-midcount">{hasAB ? midCount : "—"}</div>
+            </div>
+            <button data-testid="calc-from-ab-btn" onClick={recalcFromAB} className="flex items-center gap-1.5 rounded-md border border-[#00f0ff]/40 bg-[#00f0ff]/10 px-3 py-2 font-head text-sm text-[#00f0ff] hover:bg-[#00f0ff]/20">
+              <Calculator size={14} /> Calculer depuis A → B
+            </button>
+            <button data-testid="regen-mids-btn" onClick={regenMids} className="flex items-center gap-1.5 rounded-md border border-[#ff00e5]/40 bg-[#ff00e5]/10 px-3 py-2 font-head text-sm text-[#ff00e5] hover:bg-[#ff00e5]/20">
+              <RefreshCw size={14} /> Régénérer les points
+            </button>
+            <span className="label-hud self-center">{midMode === "manual" ? "✏️ points en édition manuelle" : "⚙️ points auto (géodésique)"}</span>
           </div>
 
-          {/* Détails du trajet */}
-          <Section icon={<Route size={15} />} title="Détails du trajet (géodésique orthodromique)">
-            <div className="mb-3 grid grid-cols-3 gap-3">
-              <Stat label="Distance" value={geo.dist != null ? `${geo.dist} km` : "—"} testid="calc-distance" />
-              <Stat label="Azimut initial" value={geo.az != null ? `${geo.az}°` : "—"} testid="calc-azimut" />
-              <Stat label="Points milieu" value={hasAB ? `${geo.count}` : "—"} testid="calc-midcount" />
+          {hasAB ? (
+            <div className="space-y-1.5">
+              <RoutePoint idx="A" tag="Observateur" lat={nums.obsLat} lon={nums.obsLon} cum={0} color="#00f0ff" />
+              {mids.map((m, i) => (
+                <div key={i} data-testid={`midpoint-row-${i}`} className="flex items-center gap-2 rounded-md border border-white/8 bg-white/[0.02] px-2.5 py-1.5">
+                  <span className="flex h-6 w-8 shrink-0 items-center justify-center rounded font-head text-xs font-bold text-[#94a3b8]" style={{ background: "rgba(148,163,184,0.12)" }}>P{i + 1}</span>
+                  <input data-testid={`mid-lat-${i}`} value={m.lat} onChange={(e) => editMid(i, "lat", e.target.value)} className="inp mono flex-1" />
+                  <input data-testid={`mid-lon-${i}`} value={m.lon} onChange={(e) => editMid(i, "lon", e.target.value)} className="inp mono flex-1" />
+                  <span className="ml-auto w-16 shrink-0 text-right font-mono2 text-xs text-[#00f0ff]">{cum(i) != null ? `${cum(i)} km` : ""}</span>
+                </div>
+              ))}
+              <RoutePoint idx="B" tag="Cible" lat={nums.tgtLat} lon={nums.tgtLon} cum={distStr ? Math.round(parseFloat(distStr)) : (calc.dist != null ? Math.round(calc.dist) : null)} color="#ff00e5" />
+              <div className="pt-1 label-hud text-white/40">Points générés par interpolation grand cercle (haute précision, non tronquée) · nb = computeMidPointCount, pas=100 km · utilisés tels quels pour l'échantillonnage AOD/poussières.</div>
             </div>
-            {hasAB ? (
-              <div className="space-y-1">
-                <RoutePoint idx="A" tag="Observateur" lat={nums.obsLat} lon={nums.obsLon} cum={0} color="#00f0ff" />
-                {geo.midpoints.map((m, i) => (
-                  <RoutePoint key={i} idx={`P${i + 1}`} tag={`Point milieu ${i + 1}`} lat={m.lat} lon={m.lon} cum={m.cum} testid={`midpoint-row-${i}`} />
-                ))}
-                <RoutePoint idx="B" tag="Cible" lat={nums.tgtLat} lon={nums.tgtLon} cum={geo.dist} color="#ff00e5" />
-                <div className="pt-1 label-hud text-white/40">Points générés par interpolation grand cercle · pas={100} km (VLD_MID_STEP_KM) · utilisés pour l'échantillonnage AOD/poussières obs→milieux→cible.</div>
-              </div>
-            ) : (
-              <div className="py-4 text-center text-sm text-white/40">Renseigne A et B pour générer automatiquement la trajectoire.</div>
-            )}
-          </Section>
-
-          {/* Particularités */}
-          <Section icon={<Zap size={15} />} title="Particularités">
-            <div className="flex flex-wrap items-center gap-5">
-              <Toggle label="Mistral / vent de secteur N" on={d.mistral} onClick={() => set("mistral", !d.mistral)} testid="mistral-toggle" />
-              <Toggle label="Poussières sahariennes fréquentes" on={d.dust} onClick={() => set("dust", !d.dust)} testid="dust-toggle" />
-            </div>
-          </Section>
-
-          {/* Suggestions auto */}
-          {result && (
-            <Section icon={<Sparkles size={15} />} title="Suggestions auto-détectées (données réelles du trajet)" color="magenta">
-              {result.suggestions.length === 0 ? (
-                <div className="py-2 text-sm text-white/50">Aucune condition particulière détectée dans les données actuelles du trajet.</div>
-              ) : (
-                <>
-                  <div className="flex flex-wrap gap-2">
-                    {result.suggestions.map((s) => (
-                      <div key={s.key} data-testid={`suggestion-${s.key}`} className="rounded-lg border px-3 py-1.5" style={{ borderColor: `${s.color}55`, background: `${s.color}14` }}>
-                        <div className="font-head text-sm font-bold" style={{ color: s.color }}>{s.label}{s.apply ? " ▸ applicable" : ""}</div>
-                        <div className="text-xs text-white/60">{s.detail}</div>
-                      </div>
-                    ))}
-                  </div>
-                  <button data-testid="apply-suggestions-btn" onClick={applySuggestions} className="mt-3 flex items-center gap-1.5 rounded-md border border-[#ff00e5]/40 bg-[#ff00e5]/10 px-3 py-1.5 font-head text-sm text-[#ff00e5] hover:bg-[#ff00e5]/20">
-                    <Check size={14} /> Appliquer les suggestions
-                  </button>
-                </>
-              )}
-              {midMapUrl && (
-                <a href={midMapUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-[#00f0ff] underline decoration-dotted hover:text-white">
-                  🌍 Vérifier le contexte synoptique (Windy, centré mi-trajet) — outil de consultation, non calculé par le moteur
-                </a>
-              )}
-            </Section>
+          ) : (
+            <div className="py-4 text-center text-sm text-white/40">Renseigne A et B pour générer automatiquement la trajectoire.</div>
           )}
-        </div>
+        </Section>
 
-        {/* ═══ APERÇU GÉODÉSIQUE + SCORE V2 ═══ */}
-        <div className="space-y-4">
-          <Section icon={<Compass size={15} />} title="Aperçu géodésique" color="cyan">
-            <TerrainPreview obsAlt={nums.obsAlt} tgtAlt={nums.tgtAlt} mids={geo.midpoints.length} color={d.color} />
-            <div className="mt-3 flex items-center justify-center">
-              <CompassRose az={geo.az} />
-            </div>
-          </Section>
-
-          <Section icon={<Activity size={15} />} title="Score moteur V2" color="magenta">
-            {analyzing ? (
-              <div className="flex flex-col items-center gap-2 py-5 text-white/60">
-                <Loader2 size={26} className="animate-spin text-[#00f0ff]" />
-                <span className="label-hud">Analyse du trajet…</span>
-              </div>
-            ) : result ? (
-              <div className="text-center">
-                <div className="label-hud">v2.score.final</div>
-                <div className="font-head text-5xl font-bold" style={{ color: scoreColor(result.score ?? 0) }} data-testid="v2-final-score">
-                  {result.score != null ? Math.round(result.score) : "—"}
-                </div>
-                <div className="mb-3 font-head text-sm" style={{ color: scoreColor(result.score ?? 0) }}>{verdict(result.score ?? 0)}</div>
-                <div className="grid grid-cols-2 gap-1.5 text-left">
-                  <Sub label="Air" v={result.sub?.atmosphere} />
-                  <Sub label="Nuages" v={result.sub?.cloud} />
-                  <Sub label="Réfraction" v={result.sub?.refraction} />
-                  <Sub label="Solaire" v={result.sub?.solar} />
-                </div>
-                <div className="mt-2 label-hud text-white/40">Même synthèse pondérée que les spots existants</div>
-              </div>
-            ) : (
-              <div className="py-4 text-center text-sm text-white/50">Lance « Analyser le trajet » pour obtenir le score V2 réel.</div>
-            )}
-            <button data-testid="analyze-btn" onClick={analyze} disabled={!hasAB || analyzing}
-              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-[#00f0ff]/50 bg-[#00f0ff]/10 py-2 font-head text-sm font-semibold text-[#00f0ff] transition-all hover:bg-[#00f0ff]/20 disabled:opacity-40">
-              <Activity size={15} /> Analyser le trajet
-            </button>
-          </Section>
-        </div>
+        {/* Particularités */}
+        <Section icon={<Zap size={15} />} title="Particularités">
+          <div className="flex flex-wrap items-center gap-5">
+            <Toggle label="Mistral / vent de secteur N" on={d.mistral} onClick={() => set("mistral", !d.mistral)} testid="mistral-toggle" />
+            <Toggle label="Poussières sahariennes fréquentes" on={d.dust} onClick={() => set("dust", !d.dust)} testid="dust-toggle" />
+          </div>
+          <div className="mt-2 label-hud text-white/40">Le scoring V2 s'applique dans le pipeline normal du spot (Accueil / Prévisions), pas ici.</div>
+        </Section>
       </div>
 
       {/* Actions */}
@@ -341,15 +321,9 @@ export default function Createur() {
         <button data-testid="save-btn" onClick={save} disabled={saving} className="flex items-center gap-2 rounded-md border border-[#39ff14]/50 bg-[#39ff14]/10 px-4 py-2 font-head text-sm font-semibold text-[#39ff14] hover:bg-[#39ff14]/20 disabled:opacity-40">
           {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} {editingId ? "Enregistrer les modifications" : "Créer le spot"}
         </button>
-        <button data-testid="reset-btn" onClick={reset} className="flex items-center gap-2 rounded-md border border-[#ff003c]/40 bg-[#ff003c]/10 px-4 py-2 font-head text-sm text-[#ff003c] hover:bg-[#ff003c]/20">
-          <RotateCcw size={15} /> Réinitialiser
-        </button>
-        <button onClick={exportSpot} className="flex items-center gap-2 rounded-md border border-[#ff9f1c]/40 bg-[#ff9f1c]/10 px-4 py-2 font-head text-sm text-[#ff9f1c] hover:bg-[#ff9f1c]/20">
-          <Download size={15} /> Exporter
-        </button>
-        <button onClick={() => fileRef.current?.click()} className="flex items-center gap-2 rounded-md border border-[#ff9f1c]/40 bg-[#ff9f1c]/10 px-4 py-2 font-head text-sm text-[#ff9f1c] hover:bg-[#ff9f1c]/20">
-          <Upload size={15} /> Importer
-        </button>
+        <button data-testid="reset-btn" onClick={reset} className="flex items-center gap-2 rounded-md border border-[#ff003c]/40 bg-[#ff003c]/10 px-4 py-2 font-head text-sm text-[#ff003c] hover:bg-[#ff003c]/20"><RotateCcw size={15} /> Réinitialiser</button>
+        <button onClick={exportSpot} className="flex items-center gap-2 rounded-md border border-[#ff9f1c]/40 bg-[#ff9f1c]/10 px-4 py-2 font-head text-sm text-[#ff9f1c] hover:bg-[#ff9f1c]/20"><Download size={15} /> Exporter</button>
+        <button onClick={() => fileRef.current?.click()} className="flex items-center gap-2 rounded-md border border-[#ff9f1c]/40 bg-[#ff9f1c]/10 px-4 py-2 font-head text-sm text-[#ff9f1c] hover:bg-[#ff9f1c]/20"><Upload size={15} /> Importer</button>
         <input ref={fileRef} type="file" accept=".json" onChange={importSpot} className="hidden" />
       </div>
 
@@ -363,11 +337,11 @@ export default function Createur() {
   );
 }
 
-function Section({ icon, title, color = "cyan", children }) {
+function Section({ icon, title, children }) {
   return (
     <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
       <div className="mb-2.5 flex items-center gap-2">
-        <span className={color === "magenta" ? "text-[#ff00e5]" : "text-[#00f0ff]"}>{icon}</span>
+        <span className="text-[#00f0ff]">{icon}</span>
         <span className="font-head text-sm font-semibold uppercase tracking-wider text-white/85">{title}</span>
       </div>
       {children}
@@ -377,20 +351,12 @@ function Section({ icon, title, color = "cyan", children }) {
 function Field({ label, children, span2 }) {
   return <div className={span2 ? "col-span-2" : ""}><div className="label-hud mb-1">{label}</div>{children}</div>;
 }
-function Stat({ label, value, testid }) {
+function RoutePoint({ idx, tag, lat, lon, cum, color }) {
   return (
-    <div className="rounded-md border border-[#00f0ff]/20 bg-[#00f0ff]/5 p-2 text-center">
-      <div className="label-hud">{label}</div>
-      <div className="font-head text-lg font-bold text-[#00f0ff]" data-testid={testid}>{value}</div>
-    </div>
-  );
-}
-function RoutePoint({ idx, tag, lat, lon, cum, color = "#94a3b8", testid }) {
-  return (
-    <div data-testid={testid} className="flex items-center gap-3 rounded-md border border-white/8 bg-white/[0.02] px-2.5 py-1.5 text-sm">
+    <div className="flex items-center gap-3 rounded-md border border-white/8 bg-white/[0.02] px-2.5 py-1.5 text-sm">
       <span className="flex h-6 w-8 shrink-0 items-center justify-center rounded font-head text-xs font-bold" style={{ color, background: `${color}18`, boxShadow: `0 0 6px ${color}55` }}>{idx}</span>
       <span className="w-28 shrink-0 text-white/55">{tag}</span>
-      <span className="font-mono2 text-xs text-white/80">{lat?.toFixed?.(4)}, {lon?.toFixed?.(4)}</span>
+      <span className="font-mono2 text-xs text-white/80">{lat}, {lon}</span>
       <span className="ml-auto font-mono2 text-xs text-[#00f0ff]">{cum != null ? `${cum} km` : ""}</span>
     </div>
   );
@@ -403,51 +369,5 @@ function Toggle({ label, on, onClick, testid }) {
       </span>
       <span className="text-sm text-white/80">{label}</span>
     </button>
-  );
-}
-function Sub({ label, v }) {
-  const col = v != null ? scoreColor(v) : "#52525b";
-  return (
-    <div className="flex items-center justify-between rounded border border-white/8 bg-white/[0.02] px-2 py-1">
-      <span className="label-hud">{label}</span>
-      <span className="font-head text-sm font-bold" style={{ color: col }}>{v != null ? Math.round(v) : "—"}</span>
-    </div>
-  );
-}
-function TerrainPreview({ obsAlt, tgtAlt, mids, color }) {
-  const oa = obsAlt ?? 1000, ta = tgtAlt ?? 1000;
-  const maxA = Math.max(oa, ta, 1) || 1;
-  const y = (a) => 70 - (a / maxA) * 48;
-  return (
-    <svg viewBox="0 0 220 80" className="w-full">
-      <polyline points={`10,${y(oa)} 210,${y(ta)}`} stroke={color} strokeWidth="1" strokeDasharray="3 3" opacity="0.6" />
-      <path d={`M0,80 L10,${y(oa)} ${Array.from({ length: mids }).map((_, i) => `L${10 + ((i + 1) * 200) / (mids + 1)},${60 + Math.sin(i) * 6}`).join(" ")} L210,${y(ta)} L220,80 Z`} fill="rgba(0,240,255,0.08)" stroke="rgba(0,240,255,0.4)" strokeWidth="1" />
-      <circle cx="10" cy={y(oa)} r="3" fill="#00f0ff" />
-      <circle cx="210" cy={y(ta)} r="3" fill="#ff00e5" />
-      <text x="8" y={y(oa) - 5} fill="#00f0ff" fontSize="7" fontFamily="monospace">A {Math.round(oa)}m</text>
-      <text x="185" y={y(ta) - 5} fill="#ff00e5" fontSize="7" fontFamily="monospace">B {Math.round(ta)}m</text>
-    </svg>
-  );
-}
-function CompassRose({ az }) {
-  return (
-    <div className="relative">
-      <svg width="120" height="120" viewBox="0 0 120 120">
-        <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(0,240,255,0.2)" strokeWidth="1" />
-        <circle cx="60" cy="60" r="42" fill="none" stroke="rgba(0,240,255,0.1)" strokeWidth="1" />
-        {["N", "E", "S", "O"].map((c, i) => {
-          const a = (i * 90 - 90) * Math.PI / 180;
-          return <text key={c} x={60 + Math.cos(a) * 46} y={60 + Math.sin(a) * 46 + 3} fill="#64748b" fontSize="9" textAnchor="middle" fontFamily="monospace">{c}</text>;
-        })}
-        {az != null && (
-          <g transform={`rotate(${az} 60 60)`}>
-            <line x1="60" y1="60" x2="60" y2="16" stroke="#ff00e5" strokeWidth="2.5" style={{ filter: "drop-shadow(0 0 4px #ff00e5)" }} />
-            <polygon points="60,10 56,20 64,20" fill="#ff00e5" style={{ filter: "drop-shadow(0 0 4px #ff00e5)" }} />
-          </g>
-        )}
-        <circle cx="60" cy="60" r="3" fill="#00f0ff" />
-      </svg>
-      {az != null && <div className="absolute inset-x-0 bottom-0 text-center font-head text-xs text-[#ff00e5]">AZ {az}°</div>}
-    </div>
   );
 }

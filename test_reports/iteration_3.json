@@ -1,0 +1,23 @@
+{
+  "summary": "Full E2E validation of the reworked Créateur (/createur). All 6 requested scenarios PASS. Backend save verified independently via curl (POST 200 preserves full-precision floats). UI flow: filled Test Precision QA with obs 45.123456789 / 4.567891234 / 1432 and tgt 42.845469 / -0.435125 / 2884 → dist auto=474 km, azimut=239.4°, calc-midcount=5, 5 midpoint-row-i rendered with editable mid-lat-i/mid-lon-i. dist-input and azimut-input are NOT readonly and typed value ('999') is retained. Manual edit of mid-lat-0=44.000000 is preserved when A/B changes (midMode auto→manual as designed). Clicking calc-from-ab-btn correctly overwrites all manual dist/az/mids back to computed values (dist reset 999→474, mid-lat-0 restored to 44.75921634966126). Save succeeded with toast 'Spot créé et sauvegardé.' (no error). Spot appears in load-spot-select after refresh (9 options total, 6 seeded + 2 test + 1 residual — original test-precision-qa retained per instructions). Reloading the saved 'Test Precision QA' shows obs-lat=45.123456789 and obs-lon=4.567891234 EXACTLY (no truncation) and 5 midpoint rows re-populated from persisted mid[]. Confirmed absence of 'Analyser le trajet' button, 'Score moteur V2' panel, analyze-btn, v2-final-score element, and any altimetric/relief/profil altimétrique component. Navigation Accueil → Prévisions → Créateur all work (URLs /dashboard, /previsions, /createur).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Prévisions gauges", "issues": ["Recharts warning width(-1) height(-1) still logged twice on initial mount before data loads — harmless, pre-existing from iter 1/2."]}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Createur.js is well-scoped (~370 lines). The two useEffect hooks driving auto dist/az and auto mids are correctly gated by geoManual / midMode flags — verified in behaviour tests. buildSpot() uses parseFloat without rounding, matches requirement. save() correctly strips id on POST and surfaces backend detail on failure."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "test_credentials": "cookie session_token=test_vld_token / Bearer test_vld_token (user_testvld001)",
+  "seed_data_creation": "Created 'Test Precision QA' via UI (id spot_3ae7e641fa) — left in DB per instructions. Also created + deleted TEST_backend_precision via curl for backend precision verification.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "All Créateur rework requirements verified end-to-end. Save bug fix confirmed. Precision, editability, midpoint manual/auto mode switching, and removed features all correct. No further action for main agent."
+}
