@@ -835,14 +835,17 @@ export async function fetchSpot(spot, pastDays = 0) {
     const urlPres = `https://api.open-meteo.com/v1/forecast?latitude=${spot.obs.lat}&longitude=${spot.obs.lon}&hourly=temperature_1000hPa,temperature_925hPa,temperature_850hPa,temperature_700hPa,temperature_600hPa,temperature_500hPa,temperature_400hPa,temperature_300hPa,relative_humidity_1000hPa,relative_humidity_925hPa,relative_humidity_850hPa,relative_humidity_700hPa,relative_humidity_600hPa,relative_humidity_500hPa,relative_humidity_400hPa,relative_humidity_300hPa,geopotential_height_1000hPa,geopotential_height_925hPa,geopotential_height_850hPa,geopotential_height_700hPa,geopotential_height_600hPa,geopotential_height_500hPa,geopotential_height_400hPa,geopotential_height_300hPa&forecast_days=7${pastDays > 0 ? `&past_days=${pastDays}` : ''}&timezone=auto`;
 
     const getJson = async (url) => { const r = await fetch(url); return r.json(); };
-    const [d1, midJsons, dustMidJsons, d3b, d3c, d4] = await Promise.all([
-      getJson(urlObs),
-      Promise.all(urlsMid.map(getJson)),
-      Promise.all(urlsDustMid.map(getJson)),
-      getJson(urlDustObs),
-      getJson(urlDustTgt),
-      getJson(urlPres),
-    ]);
+    // Snapshot cohérent : requêtes interdépendantes du MÊME calcul exécutées
+    // SÉQUENTIELLEMENT (pas de Promise.all concurrent) pour éviter des snapshots
+    // Open-Meteo incohérents entre morceaux d'un même score.
+    const d1 = await getJson(urlObs);
+    const midJsons = [];
+    for (const u of urlsMid) midJsons.push(await getJson(u));
+    const dustMidJsons = [];
+    for (const u of urlsDustMid) dustMidJsons.push(await getJson(u));
+    const d3b = await getJson(urlDustObs);
+    const d3c = await getJson(urlDustTgt);
+    const d4 = await getJson(urlPres);
     if (!d1 || d1.error) throw new Error(`urlObs: ${d1?.reason || 'réponse invalide'}`);
 
     const aggregate = (jsons, field, mode) => {

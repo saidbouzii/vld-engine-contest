@@ -1,0 +1,23 @@
+{
+  "summary": "Regression test after determinism fix (Promise.all -> sequential awaits in vldEngine.js fetchSpot). Frontend end-to-end works: Home /dashboard renders VLD Score 97/100 with pillars Air 94 / Nuages 100 / Réfract —, Classement de mes spots populated (Canigou 97, Aiguille du Midi 84, Pic du Midi 81, Crêt de la Perdrix 78), Score 7j sparkline (57 km), Conditions block (3°C / 1 km/h / 43% / Excellent). Prévisions shows 6 rows and 42 color-coded badges across 7 days, window-select and spot-search present, AOD gauge shows 'AOD indispo.' (not 0) when null. Créateur: selecting 'Pic du Midi de Bigorre' via load-spot-select yields calc-distance=195 km, calc-azimut=103°, calc-midcount=2, route A/P1/P2/B with 0/65/130/195 km, and analyze-btn produces v2-final-score=80 with Air 87, Nuages 99, Réfraction —, Solaire 20 — matches expectation (~80) and confirms Créateur uses same V2 pipeline. Nav-tabs (accueil/previsions/createur) all work. No infinite loading, no console errors — only 2 harmless Recharts width(-1) warnings on initial mount (same as iter1).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Previsions gauges", "issues": ["Recharts warning 'width(-1) height(-1)' still logged twice on initial mount before data loads (harmless, same as iter1)."]}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Sequential awaits in fetchSpot() slightly increase per-spot latency (~2-3x vs Promise.all) but observed ~12-16s per spot on live network — acceptable for determinism. Consider batching per-request-group in parallel while keeping observer/mid/dust sequential if latency becomes an issue."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "n/a", "frontend": "100%"},
+  "test_credentials": "cookie session_token=test_vld_token (user_testvld001)",
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Determinism fix verified — no UI regression. Créateur analyze on Pic du Midi de Bigorre reliably returns v2.final=80. Allow ~15-18s after page load / analyze click for Open-Meteo sequential fetch to complete."
+}
