@@ -8,8 +8,10 @@ import Login from "@/pages/Login";
 import AuthCallback from "@/pages/AuthCallback";
 import Home from "@/pages/Home";
 import Previsions from "@/pages/Previsions";
+import Createur from "@/pages/Createur";
 import ComingSoon from "@/pages/ComingSoon";
 import { Logo } from "@/components/hud";
+import { Toaster } from "sonner";
 
 function LoadingScreen() {
   return (
@@ -50,7 +52,7 @@ function AppRouter() {
       <Route path="/carte" element={<ProtectedShell><ComingSoon title="Carte" /></ProtectedShell>} />
       <Route path="/analyse" element={<ProtectedShell><ComingSoon title="Analyse" /></ProtectedShell>} />
       <Route path="/communaute" element={<ProtectedShell><ComingSoon title="Communauté" /></ProtectedShell>} />
-      <Route path="/createur" element={<ProtectedShell><ComingSoon title="Créateur de spot" /></ProtectedShell>} />
+      <Route path="/createur" element={<ProtectedShell><Createur /></ProtectedShell>} />
       <Route path="/solar" element={<ProtectedShell><ComingSoon title="Solar VLD" /></ProtectedShell>} />
       <Route path="/settings" element={<ProtectedShell><ComingSoon title="Settings" /></ProtectedShell>} />
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
@@ -62,6 +64,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
+        <Toaster position="top-right" theme="dark" richColors />
         <AppRouter />
       </AuthProvider>
     </BrowserRouter>

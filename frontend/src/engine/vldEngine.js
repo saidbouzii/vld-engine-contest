@@ -76,7 +76,7 @@ function greatCircleInterp(lat1, lon1, lat2, lon2, f) {
 }
 
 const VLD_MID_STEP_KM = 100;
-function computeMidPointCount(distanceKm, stepKm) {
+export function computeMidPointCount(distanceKm, stepKm) {
   const step = stepKm || VLD_MID_STEP_KM;
   if (!distanceKm || distanceKm <= 0) return 1;
   return 1 + Math.floor(distanceKm / step);
@@ -1036,4 +1036,44 @@ export function verdict(sc) {
   if (sc >= 45) return '🟡 Correct';
   if (sc >= 25) return '🟠 Médiocre';
   return '🔴 Mauvais';
+}
+
+/* Détection déterministe des conditions particulières à partir des VRAIES
+ * données du trajet (raw issu de fetchSpot). Aucune suggestion inventée :
+ * chaque suggestion cite la valeur mesurée qui la déclenche. `apply` indique
+ * quel champ spot.particularites la suggestion peut modifier (sinon null). */
+export function detectRouteSuggestions(raw) {
+  if (!raw) return [];
+  const s = [];
+  const wind = raw.wind, wdir = raw.wind_dir, dust = raw.dust, aod = raw.aod_bc,
+    slp = raw.slp, cape = raw.cape, rh = raw.rh;
+  const isN = wdir != null && ((wdir >= 280 && wdir <= 360) || (wdir >= 0 && wdir <= 20));
+  if (wind != null && wind >= 28 && isN) {
+    s.push({ key: 'mistral', label: 'Mistral', apply: 'mistral', color: '#86efac',
+      detail: `Vent ${Math.round(wind)} km/h · dir ${Math.round(wdir)}° (secteur N/NW) — purge atmosphérique` });
+  } else if (wind != null && wind >= 35) {
+    s.push({ key: 'wind', label: 'Vent fort', apply: null, color: '#fbbf24',
+      detail: `Vent ${Math.round(wind)} km/h${wdir != null ? ` · dir ${Math.round(wdir)}°` : ''}` });
+  }
+  if (dust != null && dust > 60) {
+    s.push({ key: 'dust', label: 'Poussières sahariennes', apply: 'dust', color: '#fbbf24',
+      detail: `${Math.round(dust)} µg/m³ mesuré sur le trajet — voile probable` });
+  }
+  if (aod != null && aod > 0.30) {
+    s.push({ key: 'aod', label: 'AOD élevé', apply: null, color: '#ff9f1c',
+      detail: `AOD 550nm = ${aod.toFixed(2)} — turbidité aérosols marquée` });
+  }
+  if (slp != null && slp >= 1022) {
+    s.push({ key: 'anticyclone', label: 'Régime anticyclonique', apply: null, color: '#60a5fa',
+      detail: `${Math.round(slp)} hPa — stabilité, subsidence favorable` });
+  }
+  if (cape != null && cape > 500) {
+    s.push({ key: 'cape', label: 'Instabilité convective', apply: null, color: '#ff003c',
+      detail: `CAPE ${Math.round(cape)} J/kg — risque de développement/turbulence` });
+  }
+  if (rh != null && rh >= 85) {
+    s.push({ key: 'humid', label: 'Air très humide', apply: null, color: '#ff9f1c',
+      detail: `RH ${Math.round(rh)}% — brume/diffusion probable` });
+  }
+  return s;
 }

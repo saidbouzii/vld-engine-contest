@@ -47,10 +47,13 @@ class Spot(BaseModel):
     color: str = "#00f0ff"
     obs: Coord
     tgt: Coord
+    mid: List[Coord] = Field(default_factory=list)
     dist_km: float = 0
     azimut: Optional[float] = None
     type: str = "montagne_pyrenees"
+    criteria: dict = Field(default_factory=dict)
     particularites: dict = Field(default_factory=dict)
+    custom: bool = False
 
 
 class JournalEntry(BaseModel):
