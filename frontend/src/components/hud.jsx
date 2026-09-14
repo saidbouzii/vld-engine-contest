@@ -52,7 +52,7 @@ function statusColor(score) {
   return "#ff003c";
 }
 
-export function Gauge({ value = 0, size = 190, stroke = 12, label = "VLD SCORE", sublabel }) {
+export function Gauge({ value = 0, size = 190, stroke = 12, label = "VLD SCORE", sublabel, centerIcon }) {
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const pct = Math.max(0, Math.min(100, value)) / 100;
@@ -67,14 +67,18 @@ export function Gauge({ value = 0, size = 190, stroke = 12, label = "VLD SCORE",
           style={{ filter: `drop-shadow(0 0 8px ${col})`, transition: "stroke-dashoffset 1.1s cubic-bezier(0.22,1,0.36,1)" }}
         />
       </svg>
-      <div className="absolute flex flex-col items-center">
-        <div className="label-hud mb-1">{label}</div>
-        <div className="font-head text-5xl font-bold leading-none" style={{ color: col, textShadow: `0 0 14px ${col}88` }}>
-          {value != null ? Math.round(value) : "—"}
+      {centerIcon ? (
+        <div className="absolute" style={{ color: col, filter: `drop-shadow(0 0 8px ${col})` }}>{centerIcon}</div>
+      ) : (
+        <div className="absolute flex flex-col items-center">
+          {label && <div className="label-hud mb-1">{label}</div>}
+          <div className="font-head text-5xl font-bold leading-none" style={{ color: col, textShadow: `0 0 14px ${col}88` }}>
+            {value != null ? Math.round(value) : "—"}
+          </div>
+          <div className="label-hud mt-1 text-white/40">/ 100</div>
+          {sublabel && <div className="mt-1 text-xs text-white/60">{sublabel}</div>}
         </div>
-        <div className="label-hud mt-1 text-white/40">/ 100</div>
-        {sublabel && <div className="mt-1 text-xs text-white/60">{sublabel}</div>}
-      </div>
+      )}
     </div>
   );
 }
