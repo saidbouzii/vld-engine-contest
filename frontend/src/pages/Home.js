@@ -80,7 +80,7 @@ export default function Home() {
     <div className="space-y-4">
       {/* HERO — Weekly Hunt */}
       <div className="hud-panel scanline anim-in relative overflow-hidden p-0">
-        <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_1fr]">
+        <div className="grid grid-cols-1 md:grid-cols-[1.1fr_1fr]">
           <div className="relative z-10 p-6">
             <div className="label-hud text-[#00f0ff]">Weekly Hunt · Fenêtre optimale</div>
             <h1 className="mt-1 font-head text-2xl font-bold tracking-tight lg:text-3xl">
@@ -123,7 +123,7 @@ export default function Home() {
       </div>
 
       {/* ROW: conditions + visibility + ranking */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Panel title="Conditions atmosphériques" className="anim-in" style={{ animationDelay: "0.05s" }}>
           <div className="grid grid-cols-2 gap-3">
             <Metric icon={<Thermometer size={16} />} label="Température" value={raw.temp != null ? `${Math.round(raw.temp)}°C` : "—"} />
@@ -177,7 +177,7 @@ export default function Home() {
       </div>
 
       {/* ROW: scoring breakdown + journaling */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.4fr_1fr]">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-[1.4fr_1fr]">
         <Panel title="Décomposition du score · Facteurs clés" className="anim-in" style={{ animationDelay: "0.2s" }}>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {topFactors.map((f, i) => {

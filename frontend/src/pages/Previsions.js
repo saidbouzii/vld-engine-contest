@@ -136,7 +136,7 @@ export default function Previsions() {
         </div>
       </Panel>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
         <Panel title="Weather Overview" className="anim-in" style={{ animationDelay: "0.05s" }}>
           <div className="grid grid-cols-2 gap-2">
             <Ov icon={<Sun size={18} />} label="Nuages bas" value={refRaw.cloud_low != null ? `${Math.round(refRaw.cloud_low)}%` : "—"} />
@@ -146,8 +146,8 @@ export default function Previsions() {
           </div>
         </Panel>
 
-        <Panel title="Visibility Forecast Gauges" color="magenta" className="anim-in lg:col-span-2" style={{ animationDelay: "0.1s" }}>
-          <div className="flex items-center justify-around">
+        <Panel title="Visibility Forecast Gauges" color="magenta" className="anim-in md:col-span-2" style={{ animationDelay: "0.1s" }}>
+          <div className="flex flex-wrap items-center justify-around gap-3">
             <MiniGauge value={refRaw.aod_bc != null ? refRaw.aod_bc : 0} max={1} label="AOD 550nm" color="#ff00e5" />
             <MiniGauge value={transp != null ? transp : 0} max={20} label="Clarté Koschmieder" unit="" color="#00f0ff" />
             <MiniGauge value={refRaw.spread != null ? Math.max(0, refRaw.spread) : 0} max={20} label="Dew point spread" unit="°" color="#39ff14" />

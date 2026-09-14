@@ -1,11 +1,13 @@
 import React from "react";
 import Navbar from "@/components/Navbar";
+import OrientationGuard from "@/components/OrientationGuard";
 import { BG_STARRY } from "@/lib/api";
 import { useForecasts } from "@/context/ForecastContext";
 
 export default function Layout({ children }) {
   const { loadingFc, progress, status } = useForecasts() || {};
   return (
+    <OrientationGuard>
     <div className="relative min-h-screen">
       <div className="fixed inset-0 z-0" style={{ background: `url(${BG_STARRY}) center/cover` }} />
       <div className="fixed inset-0 z-0 bg-[#030712]/92" />
@@ -25,5 +27,6 @@ export default function Layout({ children }) {
         <main className="mx-auto max-w-[1600px] px-4 py-5 lg:px-6">{children}</main>
       </div>
     </div>
+    </OrientationGuard>
   );
 }

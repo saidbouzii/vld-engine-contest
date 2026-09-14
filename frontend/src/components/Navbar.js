@@ -28,7 +28,7 @@ export default function Navbar() {
           <Logo />
         </button>
 
-        <nav className="ml-2 hidden flex-1 items-center gap-1 overflow-x-auto lg:flex">
+        <nav className="ml-1 flex flex-1 items-center gap-0.5 overflow-x-auto sm:gap-1">
           {TABS.map((t) => (
             <button
               key={t.key}
@@ -43,7 +43,7 @@ export default function Navbar() {
           ))}
         </nav>
 
-        <div className="ml-auto flex items-center gap-2 lg:ml-0">
+        <div className="ml-2 flex shrink-0 items-center gap-1.5">
           <button data-testid="nav-notifications" className="relative rounded-md p-2 text-white/60 hover:text-[#00f0ff] transition-colors">
             <Bell size={18} />
             <span className="pulse-dot absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#ff00e5]" />
