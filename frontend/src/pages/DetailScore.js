@@ -3,215 +3,193 @@ import { useParams, useNavigate } from "react-router-dom";
 import { useForecasts } from "@/context/ForecastContext";
 import { Gauge } from "@/components/hud";
 import { scoreColor, verdict, haversineKm } from "@/engine/vldEngine";
-import { HERO_WALLPAPER } from "@/lib/api";
-import { ArrowLeft, Wind, Cloud, Sun, Mountain, Droplets, Activity, ChevronDown } from "lucide-react";
+import { Eye, Cloud, CloudRain, Droplets, Wind, Gauge as GaugeIcon, Thermometer, Snowflake, Sun, Mountain, ArrowLeft, Radar } from "lucide-react";
 
+const MTN1 = "https://customer-assets-cm19k8pv.emergentagent.net/job_distance-lens-3/artifacts/2it0mqe9_file_00000000f3d08211bb389b16ff372f8d.png";
+const MTN2 = "https://customer-assets-cm19k8pv.emergentagent.net/job_distance-lens-3/artifacts/zf0qcq17_file_000000007ed4822fab783cfbc7863c18.png";
+const DIRS = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
 const ND = <span className="text-white/35">N/D</span>;
-const num = (x, dp = 1, suf = "") => (x == null || isNaN(x) ? ND : <>{Number(x).toFixed(dp)}{suf}</>);
-
-const COMPONENTS = [
-  { key: "atmosphere", label: "Atmosphère", w: 30, icon: <Droplets size={15} />, c: "#00f0ff" },
-  { key: "resolutionEffective", label: "Résolution effective", w: 22, icon: <Activity size={15} />, c: "#ff00e5", note: "turbulence + optique" },
-  { key: "cloud", label: "Nuages", w: 18, icon: <Cloud size={15} />, c: "#a5f3fc" },
-  { key: "refraction", label: "Réfraction", w: 15, icon: <Mountain size={15} />, c: "#ff00e5" },
-  { key: "solar", label: "Géométrie solaire", w: 15, icon: <Sun size={15} />, c: "#ffe600" },
-];
+const nv = (x, dp = 0) => (x == null || isNaN(x) ? null : Number(x).toFixed(dp));
 
 export default function DetailScore() {
   const { spotId, dayIndex } = useParams();
   const navigate = useNavigate();
   const { spots, forecasts, loadingFc } = useForecasts();
-
   const spot = spots.find((s) => s.id === spotId);
   const fc = forecasts[spotId];
   const day = fc && fc[Number(dayIndex)] ? fc[Number(dayIndex)] : null;
-  const v2 = day?._v2 || null;
-  const full = day?._v2full || null;
-  const raw = day?.raw || {};
+  const v2 = day?._v2 || null, full = day?._v2full || null, raw = day?.raw || {};
 
   const trajet = useMemo(() => {
     if (!spot) return [];
-    const pts = [{ tag: "OBS", lat: spot.obs.lat, lon: spot.obs.lon, alt: spot.obs.alt }];
+    const pts = [{ tag: "A", lat: spot.obs.lat, lon: spot.obs.lon, alt: spot.obs.alt }];
     (spot.mid || []).forEach((m, i) => pts.push({ tag: `P${i + 1}`, lat: m.lat, lon: m.lon, alt: m.alt ?? 0 }));
-    pts.push({ tag: "TARGET", lat: spot.tgt.lat, lon: spot.tgt.lon, alt: spot.tgt.alt });
-    let cum = 0;
-    return pts.map((p, i) => { if (i > 0) cum += haversineKm(pts[i - 1].lat, pts[i - 1].lon, p.lat, p.lon); return { ...p, cum }; });
+    pts.push({ tag: "B", lat: spot.tgt.lat, lon: spot.tgt.lon, alt: spot.tgt.alt });
+    let cum = 0; return pts.map((p, i) => { if (i) cum += haversineKm(pts[i - 1].lat, pts[i - 1].lon, p.lat, p.lon); return { ...p, cum }; });
   }, [spot]);
 
-  const back = (
-    <button data-testid="back-to-previsions" onClick={() => navigate("/previsions")}
-      className="flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-4 py-1.5 font-head text-sm text-white/80 backdrop-blur transition-colors hover:border-[#00f0ff]/50 hover:text-[#00f0ff]">
-      <ArrowLeft size={15} /> Retour aux Prévisions
-    </button>
+  if (!spot || !day) return (
+    <div className="hud-panel p-10 text-center">
+      <button data-testid="back-to-previsions" onClick={() => navigate("/previsions")} className="mb-4 text-[#00f0ff]">← Retour aux Prévisions</button>
+      <div className="text-white/50">{loadingFc ? "Chargement du snapshot moteur…" : "Snapshot indisponible."}</div>
+    </div>
   );
 
-  if (!spot) return <div className="hud-panel p-10 text-center">{back}<div className="mt-4 text-white/50">Spot introuvable.</div></div>;
-  if (!day) return <div className="hud-panel p-10 text-center">{back}<div className="mt-4 text-white/50">{loadingFc ? "Chargement du snapshot moteur…" : "Snapshot indisponible."}</div></div>;
-
-  const obsDate = raw._obsDate ? new Date(raw._obsDate) : day.date ? new Date(day.date) : null;
-  const synth = v2?.synthesis ?? 0;
-  const legacy = day._v1Score;
-  const col = scoreColor(synth);
+  const synth = v2?.synthesis ?? 0, legacy = day._v1Score, col = scoreColor(synth);
   const totalDist = trajet.length ? trajet[trajet.length - 1].cum : (spot.dist_km || 1);
+  const koschItem = (day.items || []).find((x) => x.name?.includes("Koschmieder"));
+  const dVis = koschItem ? `${koschItem.val} ${koschItem.unit}` : null;
+  const windDir = raw.wind_dir != null ? DIRS[Math.round(raw.wind_dir / 45) % 8] : null;
+  const dRH = (raw.rh_alt ?? raw.rh) != null && raw.rh_850 != null ? (raw.rh_alt ?? raw.rh) - raw.rh_850 : null;
+  const solAngle = raw._sunAltDeg;
   const regimeKey = full?.regimeRes?.breakdown?.[0]?.key;
   const regimeBonus = full?.regimeRes?.bonusPct;
+  const hasRegime = regimeKey && regimeBonus > 0;
+
+  const COMPS = [
+    { k: "atmosphere", l: "Atmosphère", w: 30, c: "#00f0ff" },
+    { k: "resolutionEffective", l: "Résolution effective", w: 22, c: "#ff00e5", note: "(turbulence + optique)" },
+    { k: "cloud", l: "Nuages", w: 18, c: "#a5f3fc" },
+    { k: "refraction", l: "Réfraction", w: 15, c: "#ff00e5" },
+    { k: "solar", l: "Géométrie solaire", w: 15, c: "#ffe600" },
+  ];
 
   return (
-    <div className="relative -mx-4 -my-5 min-h-[calc(100vh-56px)] lg:-mx-6" data-testid="detail-score-page">
-      {/* Fond montagne premium (design, non moteur) */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <img src={HERO_WALLPAPER} alt="" className="absolute inset-x-0 bottom-0 h-[62%] w-full object-cover opacity-40" />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#030712] via-[#030712]/85 to-[#050a16]/70" />
-        <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-[#030712] to-transparent" />
+    <div className="space-y-4" data-testid="detail-score-page">
+      {/* contexte + retour */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="label-hud text-[#00f0ff]">Détail du score V2 · {spot.name} → {spot.target} · {Math.round(totalDist)} km</div>
+        </div>
+        <button data-testid="back-to-previsions" onClick={() => navigate("/previsions")} className="flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-4 py-1.5 font-head text-sm text-white/80 hover:border-[#00f0ff]/50 hover:text-[#00f0ff]"><ArrowLeft size={15} /> Retour aux Prévisions</button>
       </div>
 
-      <div className="relative z-10 px-4 py-5 lg:px-8">
-        {/* En-tête contexte */}
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-3 anim-in">
-          <div>
-            <div className="label-hud text-[#00f0ff]">Résultat VLD · Observation longue distance</div>
-            <h1 className="mt-1 font-head text-3xl font-bold tracking-tight lg:text-4xl" data-testid="detail-spot-name">{spot.name}</h1>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 text-lg text-white/70">
-              <span className="glow-magenta font-head">{spot.target || "—"}</span>
-              <span className="text-white/30">•</span>
-              <span className="font-head">{Math.round(totalDist)} km</span>
-              {spot.azimut != null && <><span className="text-white/30">•</span><span>Az {spot.azimut}°</span></>}
-            </div>
-            <div className="mt-1 text-sm text-white/45">
-              {day.date ? new Date(day.date).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }) : "—"}
-              {obsDate && <> · créneau {obsDate.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</>}
-            </div>
-          </div>
-          {back}
-        </div>
-
-        {/* Bloc principal : score + composantes */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(300px,380px)_1fr]">
-          {/* Score */}
-          <div className="anim-in flex flex-col items-center">
-            <div className="label-hud mb-2 self-start">Note globale</div>
-            <div className="relative">
-              <Gauge value={synth} size={230} stroke={14} label="" centerIcon={
-                <div className="flex flex-col items-center">
-                  <div className="font-head text-6xl font-bold leading-none" style={{ color: col, textShadow: `0 0 18px ${col}aa` }} data-testid="detail-synthesis-score">{Math.round(synth)}</div>
-                  <div className="label-hud mt-1 text-white/40">/ 100 · Synthèse V2</div>
-                </div>
-              } />
-            </div>
-            <div className="mt-3 rounded-full border px-5 py-1.5 font-head text-lg font-bold" style={{ color: col, borderColor: `${col}55`, background: `${col}14`, boxShadow: `0 0 16px ${col}33` }}>
-              {verdict(synth)}
-            </div>
-            <div className="mt-4 text-center text-xs text-white/45" data-testid="detail-final-legacy">
-              v2.score.final <span className="text-white/30">(legacy / V1)</span> : <span className="font-head" style={{ color: scoreColor(legacy ?? 0) }}>{legacy != null ? Math.round(legacy) : "—"}</span>
-            </div>
-          </div>
-
-          {/* Composantes + régime */}
-          <div className="anim-in space-y-4" style={{ animationDelay: "0.08s" }}>
-            <div className="hud-panel p-5">
-              <div className="label-hud mb-4">Décomposition · pondérations V2</div>
-              <div className="space-y-3.5">
-                {COMPONENTS.map((it) => {
-                  const val = v2 ? v2[it.key] : null;
-                  const vc = val != null ? scoreColor(val) : "#3a4553";
-                  return (
-                    <div key={it.key} data-testid={`subscore-${it.key}`} className="flex items-center gap-3">
-                      <span className="flex w-48 shrink-0 items-center gap-2 text-[15px] text-white/85">
-                        <span style={{ color: it.c }}>{it.icon}</span>{it.label}
-                        {it.note && <span className="text-[10px] uppercase tracking-wider text-white/35">{it.note}</span>}
-                      </span>
-                      <div className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
-                        <div className="h-full rounded-full transition-all duration-700" style={{ width: `${val != null ? val : 0}%`, background: `linear-gradient(90deg, ${vc}, ${it.c})`, boxShadow: `0 0 8px ${vc}` }} />
-                      </div>
-                      <span className="w-10 text-right font-head text-base font-bold" style={{ color: vc }}>{val != null ? Math.round(val) : "N/D"}</span>
-                      <span className="w-10 text-right font-head text-sm text-white/45">{it.w}%</span>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="mt-3 text-[11px] text-white/35">Résolution effective (22 %) non calculée côté moteur → exclue de la synthèse, poids renormalisés sur les 4 autres.</div>
-            </div>
-
-            {/* Régime atmosphérique */}
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="hud-panel flex items-center gap-3 px-5 py-3">
-                <Wind size={20} className="text-[#00f0ff]" />
-                <span className="font-head text-xl font-bold tracking-wide glow-cyan" data-testid="detail-regime">{regimeKey ? regimeKey.toUpperCase() : "AUCUN RÉGIME"}</span>
-                {regimeBonus != null && regimeBonus > 0 && (
-                  <span className="rounded-md border border-[#39ff14]/50 bg-[#39ff14]/10 px-2 py-0.5 font-head text-sm font-bold text-[#39ff14]">+{Math.round(regimeBonus)}</span>
-                )}
-              </div>
-              {full?.elimRes?.eliminated ? (
-                <div className="hud-panel magenta flex items-center gap-2 px-4 py-3 font-head text-sm text-[#ff003c]" data-testid="detail-eliminators">
-                  ⚠ Plafond {Math.round(full.elimRes.cap)}/100 · {full.elimRes.reasons.join(", ")}
-                </div>
-              ) : (
-                <div className="px-1 text-sm text-white/45" data-testid="detail-eliminators">Conditions favorables · aucun éliminateur</div>
-              )}
-            </div>
+      {/* BANDE 1 */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.55fr_1fr]">
+        {/* 12 cartes */}
+        <div className="hud-panel p-4">
+          <div className="mb-3 label-hud text-[#00f0ff]">Synthèse météo — analyse & scores</div>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <Card icon={<Eye size={15} />} t="Transparence" s="Axe mi-trajet" v={nv(raw._transp, 1)} u=" /20" pct={raw._transp != null ? raw._transp / 20 * 100 : null} c="#00f0ff" />
+            <Card icon={<Cloud size={15} />} t="Nuages bas" s="< 2 km" v={nv(raw.cloud_low)} u="%" pct={raw.cloud_low} c="#a5f3fc" bars />
+            <Card icon={<Cloud size={15} />} t="Nuages moyens" s="2 – 6 km" v={nv(raw.cloud_mid)} u="%" pct={raw.cloud_mid} c="#a5f3fc" bars />
+            <Card icon={<Cloud size={15} />} t="Nuages hauts" s="> 6 km" v={nv(raw.cloud_high)} u="%" pct={raw.cloud_high} c="#a5f3fc" bars />
+            <Card icon={<GaugeIcon size={15} />} t="Pression SLP" s="hPa" v={nv(raw.slp, 1)} u=" hPa" pct={raw.slp != null ? Math.min(100, Math.max(0, (raw.slp - 990) / 50 * 100)) : null} c="#00f0ff" />
+            <Card icon={<Wind size={15} />} t="Vent" s={windDir ? `${windDir} · km/h` : "km/h + dir"} v={nv(raw.wind)} u=" km/h" compass={raw.wind_dir} c="#00f0ff" />
+            <Card icon={<Droplets size={15} />} t="Humidité" s="%" v={nv(raw.rh)} u="%" pct={raw.rh} c="#00f0ff" />
+            <Card icon={<CloudRain size={15} />} t="Précipitations" s="%" v={nv(raw.precip)} u="%" pct={raw.precip} c="#ff00e5" bars />
+            <Card icon={<Mountain size={15} />} t="PBL / couche limite" s="m" v={nv(raw.blh)} u=" m" pct={raw.blh != null ? Math.min(100, raw.blh / 2500 * 100) : null} c="#39ff14" />
+            <Card icon={<Thermometer size={15} />} t="ΔRH gradient" s="% / km" v={dRH != null ? nv(dRH, 1) : null} u="%" pct={dRH != null ? Math.min(100, Math.abs(dRH) * 3) : null} c="#ff00e5" mag />
+            <Card icon={<Snowflake size={15} />} t="Extinction Koschmieder" s={dVis ? "portée" : "Points + portée"} v={full?.atmSub?.sigma != null ? Number(full.atmSub.sigma).toFixed(3) : null} u={dVis ? ` | ${dVis}` : ""} pct={full?.atmSub?.sigma != null ? Math.min(100, full.atmSub.sigma * 400) : null} c="#00f0ff" />
+            <Card icon={<Sun size={15} />} t="Géométrie solaire" s="Angle + qualité" v={solAngle != null ? nv(solAngle) : null} u="°" extra={raw._lightingType || null} pct={v2?.solar} c="#ffe600" />
           </div>
         </div>
 
-        {/* Cartographie du trajet sur la montagne */}
-        <div className="anim-in mt-6 hud-panel relative overflow-hidden p-5" style={{ animationDelay: "0.14s" }}>
-          <div className="mb-3 flex items-center justify-between">
-            <div className="label-hud text-[#00f0ff]">Cartographie du trajet · OBS → cible</div>
-            <div className="label-hud text-white/45">Distance {Math.round(totalDist)} km</div>
+        {/* Note globale + composantes + régime */}
+        <div className="hud-panel p-4">
+          <div className="mb-2 label-hud text-[#00f0ff]">Note globale</div>
+          <div className="flex items-center gap-4">
+            <Gauge value={synth} size={150} stroke={11} label="" centerIcon={
+              <div className="flex flex-col items-center"><div className="font-head text-4xl font-bold" style={{ color: col, textShadow: `0 0 14px ${col}aa` }} data-testid="detail-synthesis-score">{Math.round(synth)}</div><div className="label-hud text-white/40">/ 100</div></div>
+            } />
+            <div className="flex-1 space-y-2">
+              {COMPS.map((it) => { const val = v2 ? v2[it.k] : null; const vc = val != null ? scoreColor(val) : "#3a4553";
+                return (
+                  <div key={it.k} data-testid={`subscore-${it.k}`} className="flex items-center gap-2">
+                    <span className="w-24 shrink-0 truncate text-[11px] text-white/70">{it.l}{it.note && <span className="text-white/35"> {it.note}</span>}</span>
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.06]"><div className="h-full rounded-full" style={{ width: `${val ?? 0}%`, background: it.c, boxShadow: `0 0 6px ${it.c}` }} /></div>
+                    <span className="w-9 text-right font-head text-xs font-bold" style={{ color: vc }}>{val != null ? `${Math.round(val)}` : "N/D"}</span>
+                    <span className="w-8 text-right text-[11px] text-white/45">{it.w}%</span>
+                  </div>
+                ); })}
+            </div>
           </div>
-          <div className="relative h-40">
-            {/* ligne de visée */}
-            <svg viewBox="0 0 1000 160" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
-              <line x1="20" y1="120" x2="980" y2="60" stroke="#00f0ff" strokeWidth="1.5" strokeDasharray="6 5" opacity="0.6" />
-            </svg>
-            {trajet.map((p, i) => {
-              const x = 2 + (p.cum / (totalDist || 1)) * 96;
-              const isEnd = p.tag === "OBS" || p.tag === "TARGET";
-              const c = p.tag === "OBS" ? "#00f0ff" : p.tag === "TARGET" ? "#ff00e5" : "#ffe600";
-              return (
-                <div key={i} className="absolute -translate-x-1/2 text-center" style={{ left: `${x}%`, top: p.tag === "TARGET" ? "18%" : p.tag === "OBS" ? "62%" : "44%" }}>
-                  <div className="mx-auto h-3 w-3 rounded-full" style={{ background: c, boxShadow: `0 0 10px ${c}` }} />
-                  <div className="mt-1 font-head text-xs font-bold" style={{ color: c }}>{p.tag === "OBS" ? "A" : p.tag === "TARGET" ? "B" : p.tag}</div>
-                  {isEnd && <div className="font-mono2 text-[10px] text-white/50">{Math.round(p.alt)} m</div>}
-                  <div className="font-mono2 text-[10px] text-[#00f0ff]">{Math.round(p.cum)} km</div>
+          <div className="mt-1 text-center text-[10px] text-white/40" data-testid="detail-final-legacy">v2.score.final (legacy/V1): {legacy != null ? Math.round(legacy) : "—"} · {verdict(synth)}</div>
+          <div className="mt-3 border-t border-white/10 pt-3">
+            <div className="mb-2 label-hud text-[#00f0ff]">Régime atmosphérique</div>
+            {hasRegime ? (
+              <div className="flex items-center gap-3" data-testid="detail-regime">
+                <div className="flex flex-1 items-center gap-3 rounded-lg border border-[#00f0ff]/25 bg-[#00f0ff]/5 px-4 py-2.5">
+                  <Wind size={18} className="text-[#00f0ff]" />
+                  <span className="font-head text-lg font-bold tracking-wide glow-cyan">{regimeKey.toUpperCase()}</span>
                 </div>
-              );
-            })}
-          </div>
-          <div className="mt-1 text-[11px] text-white/35">Points issus de spot.mid[] (grand cercle). Le relief intermédiaire n'est pas fourni par le moteur.</div>
-        </div>
-
-        {/* Détails techniques — secondaire, replié */}
-        <details className="anim-in mt-6 hud-panel p-0" style={{ animationDelay: "0.2s" }}>
-          <summary className="flex cursor-pointer list-none items-center justify-between p-4">
-            <span className="label-hud">Détails techniques (moteur V2) — données brutes</span>
-            <ChevronDown size={16} className="text-white/50" />
-          </summary>
-          <div className="grid grid-cols-1 gap-x-8 gap-y-1.5 border-t border-white/10 p-4 text-sm md:grid-cols-2">
-            {[
-              ["Sous-score Air", num(v2?.atmosphere, 0)],
-              ["σ effective / source", full?.atmSub ? <>{num(full.atmSub.sigma, 4)} <span className="text-white/40">({full.atmSub.sigmaSource || "—"})</span></> : ND],
-              ["Transparence axe (V1)", num(raw._transp, 0, " /20")],
-              ["Portée optique dVis", (() => { const it = (day.items || []).find((x) => x.name?.includes("Koschmieder")); return it ? <>{it.val} {it.unit}</> : ND; })()],
-              ["Transmission 550 / 850nm", <>{num(full?.spectral?.transmission550, 3)} / {num(full?.spectral?.transmission850, 3)}</>],
-              ["AOD colonne (bc)", num(raw.aod_bc, 3)],
-              ["Blocage nuageux trajet", num(full?.cloudRes?.cloudBlockPct, 0, " %")],
-              ["Nuages bas/moy/haut", <>{num(raw.cloud_low, 0)}/{num(raw.cloud_mid, 0)}/{num(raw.cloud_high, 0)} %</>],
-              ["k effectif / régime", <>{num(full?.kEffective, 3)} · {full?.mirageRegime?.regime || "—"}</>],
-              ["IPR (informatif)", full?.ipr ? num(full.ipr.ipr, 0) : ND],
-              ["Éclairage / Δaz / élév.", <>{raw._lightingType || "—"} · {num(raw._sunTargetDiffDeg, 0, "°")} · {num(raw._sunAltDeg, 0, "°")}</>],
-              ["Résolution eff. / Cn² / seeing / confiance", ND],
-              ["Humidité 2m / 850hPa", <>{num(raw.rh, 0)} / {num(raw.rh_850, 0)} %</>],
-              ["Pression SLP / PBL", <>{num(raw.slp, 1, " hPa")} · {num(raw.blh, 0, " m")}</>],
-              ["Vent / direction", <>{num(raw.wind, 0)} km/h · {num(raw.wind_dir, 0, "°")}</>],
-              ["Précipitations", num(raw.precip, 0, " %")],
-            ].map(([k, v], i) => (
-              <div key={i} className="flex items-center justify-between gap-3 border-b border-white/5 py-1">
-                <span className="text-white/50">{k}</span><span className="font-mono2 text-right text-white/90">{v}</span>
+                <span className="rounded-md border border-[#39ff14]/50 bg-[#39ff14]/10 px-2.5 py-1 font-head font-bold text-[#39ff14]">+{Math.round(regimeBonus)}</span>
+                <span className="text-xs text-white/50">Conditions favorables</span>
               </div>
-            ))}
+            ) : (
+              <div className="rounded-lg border border-white/10 bg-white/[0.02] px-4 py-2.5 text-sm text-white/40" data-testid="detail-regime">Aucun bonus/malus applicable (règles V2)</div>
+            )}
           </div>
-        </details>
+        </div>
       </div>
+
+      {/* BANDE 2 */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        {/* Mountain cartography */}
+        <div className="hud-panel relative overflow-hidden p-4">
+          <div className="mb-2 flex items-center justify-between"><span className="label-hud text-[#00f0ff] flex items-center gap-2"><Mountain size={14} /> Mountain Cartography Mapping</span><span className="label-hud text-white/45">Distance : {Math.round(totalDist)} km</span></div>
+          <div className="relative h-56">
+            <img src={MTN1} alt="" className="pointer-events-none absolute inset-x-0 bottom-6 w-full object-contain opacity-70" style={{ maskImage: "linear-gradient(to bottom, black 70%, transparent)" }} />
+            <svg viewBox="0 0 1000 180" preserveAspectRatio="none" className="absolute inset-0 h-full w-full"><line x1="15" y1="140" x2="985" y2="55" stroke="#00f0ff" strokeWidth="1.5" strokeDasharray="7 6" opacity="0.6" /></svg>
+            {trajet.map((p, i) => { const x = 1.5 + (p.cum / (totalDist || 1)) * 97; const isEnd = p.tag === "A" || p.tag === "B"; const c = p.tag === "A" ? "#00f0ff" : p.tag === "B" ? "#ff00e5" : "#ffe600";
+              return (<div key={i} className="absolute -translate-x-1/2 text-center" style={{ left: `${x}%`, top: p.tag === "B" ? "22%" : p.tag === "A" ? "72%" : "48%" }}>
+                <div className="mx-auto h-2.5 w-2.5 rounded-full" style={{ background: c, boxShadow: `0 0 9px ${c}` }} />
+                <div className="mt-0.5 font-head text-[11px] font-bold" style={{ color: c }}>{p.tag === "A" ? "Point A" : p.tag === "B" ? "Point B" : p.tag}</div>
+                {isEnd && <div className="font-mono2 text-[9px] text-white/55">{Math.round(p.alt)} m · {Math.round(p.cum)} km</div>}
+              </div>); })}
+            <div className="absolute inset-x-0 bottom-0 text-center text-[11px] font-head text-[#ffe600]">⚠ Gradients Température / Nuages / Humidité : données insuffisantes — profil non spatialisé par V2</div>
+          </div>
+        </div>
+
+        {/* Visibility simulation */}
+        <div className="hud-panel relative overflow-hidden p-4">
+          <div className="mb-2 flex items-center justify-between"><span className="label-hud text-[#00f0ff] flex items-center gap-2"><Eye size={14} /> Visibility Simulation</span>
+            <span className="flex gap-3 text-[10px]"><span className="text-[#ff00e5]">— Extinction Koschmieder</span><span className="text-[#00f0ff]">— Réfraction</span></span></div>
+          <div className="relative h-56">
+            <img src={MTN2} alt="" className="pointer-events-none absolute inset-x-0 bottom-6 w-full object-contain opacity-70" style={{ maskImage: "linear-gradient(to bottom, black 70%, transparent)" }} />
+            {/* observateur A + cible B (réels) */}
+            <div className="absolute left-[4%] top-[62%] text-center"><div className="mx-auto h-2.5 w-2.5 rounded-full bg-[#00f0ff]" style={{ boxShadow: "0 0 9px #00f0ff" }} /><div className="font-head text-[11px] text-[#00f0ff]">Observateur</div><div className="font-mono2 text-[9px] text-white/55">{Math.round(spot.obs.alt)} m</div></div>
+            <div className="absolute right-[8%] top-[24%] text-center"><div className="mx-auto h-2.5 w-2.5 rounded-full bg-[#ff00e5]" style={{ boxShadow: "0 0 9px #ff00e5" }} /><div className="font-head text-[11px] text-[#ff00e5]">Cible</div><div className="font-mono2 text-[9px] text-white/55">{Math.round(spot.tgt.alt)} m</div></div>
+            <svg viewBox="0 0 1000 180" preserveAspectRatio="none" className="absolute inset-0 h-full w-full"><line x1="40" y1="130" x2="920" y2="50" stroke="#00f0ff" strokeWidth="1.5" strokeDasharray="7 6" opacity="0.5" /></svg>
+          </div>
+          <div className="mt-1 grid grid-cols-3 gap-2 text-center text-[11px]">
+            <div className="rounded border border-white/10 bg-white/[0.03] p-1.5"><div className="label-hud">Koschmieder σ</div><div className="font-head text-[#ff00e5]">{full?.atmSub?.sigma != null ? Number(full.atmSub.sigma).toFixed(3) : "N/D"}</div></div>
+            <div className="rounded border border-white/10 bg-white/[0.03] p-1.5"><div className="label-hud">Réfraction κ</div><div className="font-head text-[#00f0ff]">{raw.k_bislin != null ? Number(raw.k_bislin).toFixed(3) : "N/D"}</div></div>
+            <div className="rounded border border-white/10 bg-white/[0.03] p-1.5"><div className="label-hud">Turbulence /10</div><div className="font-head text-white/40">N/D</div></div>
+          </div>
+          <div className="mt-1 text-center text-[10px] text-[#ffe600]">Courbes extinction/réfraction : valeurs ponctuelles réelles — profil spatial non calculé par V2</div>
+        </div>
+      </div>
+
+      {/* BANDE 3 — footer */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="hud-panel p-3" data-testid="kfactor-panel">
+          <div className="flex items-center gap-2 label-hud text-[#00f0ff]"><Radar size={14} /> Atmospheric Refraction & K-Factor</div>
+          <div className="mt-1 flex items-baseline gap-2"><span className="font-head text-2xl font-bold text-[#00f0ff]" data-testid="kfactor-value">{raw.k_bislin != null ? Number(raw.k_bislin).toFixed(3) : "N/D"}</span><span className="text-xs text-white/45">κ (0–1) · source {raw.k_source === "era5" ? "ERA5 niveaux" : "Bislin"}</span></div>
+        </div>
+        <div className="hud-panel p-3"><div className="label-hud text-[#00f0ff]">Extinction / portée optique</div><div className="mt-1 font-head text-lg text-white/90">{dVis || "N/D"}</div></div>
+        <div className="hud-panel p-3"><div className="label-hud text-[#00f0ff]">Snapshot</div><div className="mt-1 text-sm text-white/70">{raw._obsDate ? new Date(raw._obsDate).toLocaleString("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—"} · {day.date ? new Date(day.date).toLocaleDateString("fr-FR", { weekday: "short" }) : ""}</div></div>
+      </div>
+    </div>
+  );
+}
+
+function Card({ icon, t, s, v, u, pct, c = "#00f0ff", bars, mag, compass, extra }) {
+  return (
+    <div className="relative rounded-lg border p-2.5" style={{ borderColor: mag ? "rgba(255,0,229,0.3)" : "rgba(0,240,255,0.18)", background: "rgba(6,12,24,0.55)" }}>
+      <div className="flex items-start justify-between">
+        <div className="min-w-0"><div className="flex items-center gap-1.5" style={{ color: c }}>{icon}<span className="truncate text-[11px] font-semibold uppercase tracking-wide text-white/80">{t}</span></div><div className="label-hud truncate">{s}</div></div>
+        {compass != null && (<svg width="26" height="26" viewBox="0 0 26 26"><circle cx="13" cy="13" r="11" fill="none" stroke="rgba(0,240,255,0.3)" /><g transform={`rotate(${compass} 13 13)`}><polygon points="13,3 10,14 16,14" fill="#00f0ff" /></g></svg>)}
+      </div>
+      <div className="mt-1.5 flex items-end justify-between gap-1">
+        <div className="font-head text-xl font-bold leading-none" style={{ color: c }} data-testid={`card-${t}`}>{v != null ? v : <span className="text-white/35 text-base">N/D</span>}<span className="text-[11px] text-white/45">{v != null ? u : ""}</span></div>
+        {v != null && (bars ? (
+          <div className="flex items-end gap-0.5">{[0.4, 0.7, 0.5, 0.9, 0.6, 1].map((h, i) => <span key={i} style={{ height: `${6 + h * (pct ?? 0) / 100 * 16}px`, width: 3, background: c, opacity: 0.8, boxShadow: `0 0 4px ${c}` }} className="rounded-sm" />)}</div>
+        ) : pct != null ? (
+          <svg width="46" height="16" viewBox="0 0 46 16"><polyline points={`0,${16 - pct / 100 * 12} 15,${16 - Math.min(100, pct * 1.1) / 100 * 12} 30,${16 - pct / 100 * 12} 46,${16 - Math.min(100, pct * 0.9) / 100 * 12}`} fill="none" stroke={c} strokeWidth="1.5" opacity="0.85" /></svg>
+        ) : null)}
+      </div>
+      {extra && <div className="mt-0.5 text-[10px] text-white/45">{extra}</div>}
     </div>
   );
 }
