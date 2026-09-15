@@ -128,8 +128,8 @@ export default function DetailScore() {
         {/* Mountain cartography */}
         <div className="hud-panel relative overflow-hidden p-4">
           <div className="mb-2 flex items-center justify-between"><span className="label-hud text-[#00f0ff] flex items-center gap-2"><Mountain size={14} /> Mountain Cartography Mapping</span><span className="label-hud text-white/45">Distance : {Math.round(totalDist)} km</span></div>
-          <div className="relative h-56">
-            <img src={MTN1} alt="" className="pointer-events-none absolute inset-x-0 bottom-6 w-full object-contain opacity-70" style={{ maskImage: "linear-gradient(to bottom, black 70%, transparent)" }} />
+          <div className="relative h-56 overflow-hidden rounded-md">
+            <img src={MTN1} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover object-bottom opacity-60" />
             <svg viewBox="0 0 1000 180" preserveAspectRatio="none" className="absolute inset-0 h-full w-full"><line x1="15" y1="140" x2="985" y2="55" stroke="#00f0ff" strokeWidth="1.5" strokeDasharray="7 6" opacity="0.6" /></svg>
             {trajet.map((p, i) => { const x = 1.5 + (p.cum / (totalDist || 1)) * 97; const isEnd = p.tag === "A" || p.tag === "B"; const c = p.tag === "A" ? "#00f0ff" : p.tag === "B" ? "#ff00e5" : "#ffe600";
               return (<div key={i} className="absolute -translate-x-1/2 text-center" style={{ left: `${x}%`, top: p.tag === "B" ? "22%" : p.tag === "A" ? "72%" : "48%" }}>
@@ -145,8 +145,8 @@ export default function DetailScore() {
         <div className="hud-panel relative overflow-hidden p-4">
           <div className="mb-2 flex items-center justify-between"><span className="label-hud text-[#00f0ff] flex items-center gap-2"><Eye size={14} /> Visibility Simulation</span>
             <span className="flex gap-3 text-[10px]"><span className="text-[#ff00e5]">— Extinction Koschmieder</span><span className="text-[#00f0ff]">— Réfraction</span></span></div>
-          <div className="relative h-56">
-            <img src={MTN2} alt="" className="pointer-events-none absolute inset-x-0 bottom-6 w-full object-contain opacity-70" style={{ maskImage: "linear-gradient(to bottom, black 70%, transparent)" }} />
+          <div className="relative h-56 overflow-hidden rounded-md">
+            <img src={MTN2} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover object-bottom opacity-60" />
             {/* observateur A + cible B (réels) */}
             <div className="absolute left-[4%] top-[62%] text-center"><div className="mx-auto h-2.5 w-2.5 rounded-full bg-[#00f0ff]" style={{ boxShadow: "0 0 9px #00f0ff" }} /><div className="font-head text-[11px] text-[#00f0ff]">Observateur</div><div className="font-mono2 text-[9px] text-white/55">{Math.round(spot.obs.alt)} m</div></div>
             <div className="absolute right-[8%] top-[24%] text-center"><div className="mx-auto h-2.5 w-2.5 rounded-full bg-[#ff00e5]" style={{ boxShadow: "0 0 9px #ff00e5" }} /><div className="font-head text-[11px] text-[#ff00e5]">Cible</div><div className="font-mono2 text-[9px] text-white/55">{Math.round(spot.tgt.alt)} m</div></div>
