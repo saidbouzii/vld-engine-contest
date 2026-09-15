@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Panel, ScoreBadge, MiniGauge } from "@/components/hud";
 import { useForecasts } from "@/context/ForecastContext";
 import { scoreColor } from "@/engine/vldEngine";
@@ -26,6 +27,7 @@ function scoreForWindow(fc, di, win) {
 
 export default function Previsions() {
   const { spots, forecasts, loadingFc } = useForecasts();
+  const navigate = useNavigate();
   const [win, setWin] = useState("1");
   const [query, setQuery] = useState("");
 
@@ -123,7 +125,17 @@ export default function Previsions() {
                   </td>
                   {days.map((_, di) => (
                     <td key={di} className={`border-y border-white/8 bg-white/[0.02] px-1 py-1.5 ${di === days.length - 1 ? "rounded-r-md border-r" : ""}`} style={{ minWidth: 54 }}>
-                      <ScoreBadge score={scores[di]} size="sm" testid={`prev-badge-${ri}-${di}`} />
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        title="Voir le détail du score V2"
+                        onClick={() => navigate(`/score/${spot.id}/${di}`)}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigate(`/score/${spot.id}/${di}`); } }}
+                        className="cursor-pointer rounded outline-none transition-transform hover:scale-[1.06] focus:ring-2 focus:ring-[#00f0ff]/60"
+                        data-testid={`prev-badge-btn-${ri}-${di}`}
+                      >
+                        <ScoreBadge score={scores[di]} size="sm" testid={`prev-badge-${ri}-${di}`} />
+                      </div>
                     </td>
                   ))}
                 </tr>

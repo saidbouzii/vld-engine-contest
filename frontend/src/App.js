@@ -1,6 +1,6 @@
 import React from "react";
 import "@/App.css";
-import { BrowserRouter, Routes, Route, useLocation, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, useLocation, Navigate, Outlet } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { ForecastProvider } from "@/context/ForecastContext";
 import Layout from "@/components/Layout";
@@ -9,6 +9,7 @@ import AuthCallback from "@/pages/AuthCallback";
 import Home from "@/pages/Home";
 import Previsions from "@/pages/Previsions";
 import Createur from "@/pages/Createur";
+import DetailScore from "@/pages/DetailScore";
 import ComingSoon from "@/pages/ComingSoon";
 import { Logo } from "@/components/hud";
 import { Toaster } from "sonner";
@@ -22,13 +23,16 @@ function LoadingScreen() {
   );
 }
 
-function ProtectedShell({ children }) {
+// Zone protégée : auth + ForecastProvider PARTAGÉ au-dessus des routes (snapshot unique).
+function ProtectedArea() {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
   if (!user) return <Navigate to="/" replace />;
   return (
     <ForecastProvider>
-      <Layout>{children}</Layout>
+      <Layout>
+        <Outlet />
+      </Layout>
     </ForecastProvider>
   );
 }
@@ -47,14 +51,17 @@ function AppRouter() {
   return (
     <Routes>
       <Route path="/" element={<LoginRoute />} />
-      <Route path="/dashboard" element={<ProtectedShell><Home /></ProtectedShell>} />
-      <Route path="/previsions" element={<ProtectedShell><Previsions /></ProtectedShell>} />
-      <Route path="/carte" element={<ProtectedShell><ComingSoon title="Carte" /></ProtectedShell>} />
-      <Route path="/analyse" element={<ProtectedShell><ComingSoon title="Analyse" /></ProtectedShell>} />
-      <Route path="/communaute" element={<ProtectedShell><ComingSoon title="Communauté" /></ProtectedShell>} />
-      <Route path="/createur" element={<ProtectedShell><Createur /></ProtectedShell>} />
-      <Route path="/solar" element={<ProtectedShell><ComingSoon title="Solar VLD" /></ProtectedShell>} />
-      <Route path="/settings" element={<ProtectedShell><ComingSoon title="Settings" /></ProtectedShell>} />
+      <Route element={<ProtectedArea />}>
+        <Route path="/dashboard" element={<Home />} />
+        <Route path="/previsions" element={<Previsions />} />
+        <Route path="/score/:spotId/:dayIndex" element={<DetailScore />} />
+        <Route path="/createur" element={<Createur />} />
+        <Route path="/carte" element={<ComingSoon title="Carte" />} />
+        <Route path="/analyse" element={<ComingSoon title="Analyse" />} />
+        <Route path="/communaute" element={<ComingSoon title="Communauté" />} />
+        <Route path="/solar" element={<ComingSoon title="Solar VLD" />} />
+        <Route path="/settings" element={<ComingSoon title="Settings" />} />
+      </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
   );
