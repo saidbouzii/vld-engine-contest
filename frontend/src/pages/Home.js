@@ -3,10 +3,17 @@ import { AreaChart, Area, ResponsiveContainer, Tooltip } from "recharts";
 import { CornerBrackets, Gauge } from "@/components/hud";
 import { useForecasts } from "@/context/ForecastContext";
 import { verdict, scoreColor } from "@/engine/vldEngine";
-import { api, HERO_WALLPAPER } from "@/lib/api";
+import { api } from "@/lib/api";
 import { Thermometer, Wind, Droplets, Eye, Mountain, Sun, Trophy, NotebookPen, Calculator, CloudSun, ChevronDown } from "lucide-react";
 
 const DAY_FMT = (d) => new Date(d).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric" }).replace(".", "");
+
+const getHomeWallpaper = () => {
+  const hour = new Date().getHours();
+  if (hour >= 6 && hour < 17) return "/vld-day.jpg";
+  if (hour >= 17 && hour < 21) return "/vld-sunset.jpg";
+  return "/vld-night.jpg";
+};
 
 export default function Home() {
   const { spots, forecasts, loadingFc } = useForecasts();
@@ -14,9 +21,17 @@ export default function Home() {
   const [note, setNote] = useState("");
   const [showNote, setShowNote] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
+  const [heroWallpaper, setHeroWallpaper] = useState(getHomeWallpaper);
 
   useEffect(() => {
     api.get("/journal").then((r) => setJournal(r.data)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const updateWallpaper = () => setHeroWallpaper(getHomeWallpaper());
+    updateWallpaper();
+    const intervalId = window.setInterval(updateWallpaper, 60 * 1000);
+    return () => window.clearInterval(intervalId);
   }, []);
 
   const best = useMemo(() => {
@@ -100,7 +115,11 @@ export default function Home() {
       <div className="hud-panel scanline anim-in relative overflow-hidden p-0">
         {/* background photo */}
         <div className="absolute inset-0">
-          <img src={HERO_WALLPAPER} alt="Sommets au crépuscule" className="h-full w-full object-cover" />
+          <img
+            src={heroWallpaper}
+            alt="Paysage de montagne adapté à l'heure locale"
+            className="h-full w-full object-cover"
+          />
           <div className="absolute inset-0 bg-gradient-to-r from-[#050a14] via-[#050a14]/70 to-transparent" />
           <div className="absolute inset-0 bg-gradient-to-t from-[#050a14]/90 via-transparent to-[#050a14]/40" />
         </div>
